@@ -1,0 +1,13 @@
+.env
+.live-env/
+.venv*/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.log
+*.bin
+*.sqlite*
+tasks.json
+memory/
+opencode.json
+.DS_Store

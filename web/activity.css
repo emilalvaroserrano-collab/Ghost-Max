@@ -1,0 +1,124 @@
+.gx-drawer{position:fixed;inset:0 0 0 auto;width:min(560px,100vw);z-index:900;display:flex;flex-direction:column;background:#0f1119;color:#eef0f7;border-left:1px solid #ffffff1f;box-shadow:-20px 0 60px #0008;font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:dark}
+.gx-drawer.hidden,.gx-lightbox.hidden{display:none}
+.gx-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #ffffff14}
+.gx-head strong{font-size:15px}
+.gx-tabs{display:flex;gap:4px;margin-right:auto;background:#ffffff0d;border-radius:10px;padding:3px}
+.gx-tabs button{border:0;background:none;color:#9aa0b4;padding:5px 11px;border-radius:8px;font:inherit;font-size:13px;cursor:pointer}
+.gx-tabs button[aria-selected=true]{background:#7c8cff2e;color:#eef0f7}
+.gx-close{border:0;background:#ffffff12;color:inherit;width:30px;height:30px;border-radius:9px;font-size:18px;cursor:pointer}
+.gx-body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.gx-row,.gx-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gx-grow{flex:1;min-width:0}
+.gx-muted,.gx-meta{color:#9aa0b4;font-size:12.5px;margin:0}
+.gx-error{color:#ff8a9c;font-size:12.5px;margin:0;overflow-wrap:anywhere}
+.gx-error:empty{display:none}
+.gx-reasons{color:#fbbf24;font-size:12.5px}
+.gx-btn{border:1px solid #ffffff1f;background:#ffffff0f;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.gx-btn:hover:enabled{background:#ffffff1c}
+.gx-btn:disabled{opacity:.45;cursor:default}
+.gx-primary{background:#7c8cff;border-color:#7c8cff;color:#0b0d16;font-weight:600}
+.gx-primary:hover:enabled{background:#95a2ff}
+.gx-drawer select,.gx-form input,.gx-json{background:#07080c;color:inherit;border:1px solid #ffffff24;border-radius:9px;padding:7px 9px;font:inherit}
+.gx-screen{background:#000;border-radius:12px;overflow:hidden;border:1px solid #ffffff14;min-height:180px;display:grid;place-items:center}
+.gx-screen img{width:100%;display:block}
+.gx-modes{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#ffffff0a;border-radius:11px;padding:3px}
+.gx-modes button{border:0;background:none;color:#9aa0b4;padding:7px 4px;border-radius:8px;font:inherit;font-size:12.5px;cursor:pointer}
+.gx-modes button[aria-checked=true]{background:#7c8cff33;color:#fff}
+.gx-modes .gx-pause[aria-checked=true]{background:#ff6b8140;color:#ffd0d8}
+.gx-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.gx-action,.gx-routine{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid #ffffff12;border-radius:12px;background:#ffffff06}
+.gx-action input[type=checkbox]{margin-top:3px;accent-color:#7c8cff}
+.gx-nopick{width:13px;flex:none}
+.gx-summary{font-weight:500;overflow-wrap:anywhere}
+.gx-badge{font-size:11px;padding:1px 7px;border-radius:99px;background:#ffffff14;color:#c9cde0}
+.gx-risky,.gx-st-denied,.gx-st-blocked,.gx-st-error,.gx-st-cancelled{background:#ff6b812e;color:#ffb3c0}
+.gx-st-ok{background:#4ade8024;color:#9ef0bd}
+.gx-st-pending,.gx-st-running{background:#fbbf242b;color:#fde08a}
+.gx-thumbs{display:flex;gap:6px;flex:none}
+.gx-thumb{border:1px solid #ffffff1f;background:#000;border-radius:8px;padding:0;cursor:zoom-in;position:relative;overflow:hidden;color:#fff}
+.gx-thumb img{width:84px;height:54px;object-fit:cover;display:block}
+.gx-thumb span{position:absolute;left:3px;bottom:2px;font-size:10px;background:#000a;border-radius:4px;padding:0 4px}
+.gx-actions{display:flex;flex-direction:column;gap:6px}
+.gx-sticky{position:sticky;bottom:-14px;margin:0 -14px -14px;padding:10px 14px;display:flex;gap:8px;align-items:center;background:#151827;border-top:1px solid #ffffff1f}
+.gx-form{display:flex;flex-direction:column;gap:10px}
+.gx-form h3,.gx-body h3{margin:4px 0 0;font-size:14px}
+.gx-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#9aa0b4}
+.gx-params .gx-row input{flex:1;min-width:120px}
+.gx-steps{margin:0;padding-left:20px;color:#c9cde0;font-size:13px;max-height:180px;overflow:auto}
+.gx-json{font:12.5px/1.5 "SF Mono",ui-monospace,Menlo,monospace;resize:vertical;min-height:260px}
+.gx-approvals{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:950;display:flex;flex-direction:column;gap:10px;width:min(520px,calc(100vw - 24px));font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#eef0f7}
+.gx-approval{display:flex;gap:12px;padding:14px;border-radius:16px;background:#1a1626;border:1px solid #fbbf2466;box-shadow:0 20px 60px #000a;animation:gx-in .18s ease-out}
+.gx-approval .gx-thumb img{width:112px;height:72px}
+.gx-approval .gx-row{margin-top:8px;justify-content:flex-end}
+.gx-kicker{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#fbbf24}
+.gx-lightbox{position:fixed;inset:0;z-index:1000;background:#000d;display:grid;place-items:center;padding:16px;cursor:zoom-out}
+.gx-lightbox img{max-width:100%;max-height:100%;border-radius:8px}
+.gx-open-btn[data-gx-mode=paused]{color:#ffb3c0}
+@keyframes gx-in{from{transform:translateY(10px);opacity:0}}
+@media (max-width:520px){.gx-approval{flex-direction:column}.gx-approval .gx-thumb img{width:100%;height:auto}.gx-routine{flex-direction:column}.gx-actions{flex-direction:row}.gx-thumbs .gx-thumb img{width:64px;height:42px}}
+@media (prefers-reduced-motion:reduce){.gx-approval{animation:none}}
+.gx-key-btn svg{width:18px;height:18px}
+.gx-key-btn[data-configured=false]{color:#fbbf24}
+.gx-key-btn[data-configured=true]{color:#88f0d8}
+.gx-keydialog{border:1px solid #ffffff24;border-radius:16px;background:#151827;color:#eef0f7;padding:18px;width:min(440px,calc(100vw - 24px));font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:dark}
+.gx-keydialog::backdrop{background:#000a}
+.gx-keydialog h2{margin:0 0 6px;font-size:17px}
+.gx-keydialog form{display:flex;flex-direction:column;gap:10px}
+.gx-keydialog input{background:#07080c;color:inherit;border:1px solid #ffffff24;border-radius:9px;padding:9px 10px;font:inherit}
+.gx-keydialog input:focus{outline:2px solid #7c8cff;outline-offset:1px}
+.gx-keydialog [hidden]{display:none}
+.gx-model-select{background:#07080c;color:#eef0f7;border:1px solid #ffffff24;border-radius:8px;padding:4px 8px;font:inherit;font-size:12.5px;max-width:240px}
+.gx-model-select[data-error=true]{border-color:#fbbf2466}
+.gx-share-btn svg{width:18px;height:18px}
+.gx-share-btn[aria-pressed=true]{color:#88f0d8;background:#17463e}
+.gx-share-btn[aria-pressed=false]{color:#9aa0b4}
+.gx-turn{white-space:pre-wrap;overflow-wrap:anywhere;color:#c9cde0;max-height:7.5em;overflow:hidden}
+.gx-tabs{flex-wrap:wrap}
+.gx-danger{background:#b4233f;border-color:#b4233f;color:#fff;font-weight:600}
+.gx-danger:hover:enabled{background:#cf2d4c}
+.gx-confirm{width:min(400px,calc(100vw - 24px))}
+/* Overflow guards: long unbroken text (URLs, app names, errors) wraps inside its card instead of spilling out. */
+.gx-drawer,.gx-approvals,.gx-keydialog{overflow-wrap:anywhere}
+.gx-head,.gx-tabs{min-width:0}
+.gx-action>*,.gx-routine>*,.gx-approval>*,.gx-line>*,.gx-row>*{min-width:0}
+.gx-badge,.gx-btn,.gx-thumbs,.gx-close,.gx-nopick{flex:none}
+.gx-badge{white-space:nowrap}
+.gx-modes button{min-width:0;white-space:normal;line-height:1.25}
+.gx-steps li{overflow-wrap:anywhere}
+@media (max-width:520px){.gx-routine{align-items:stretch}.gx-actions{flex-wrap:wrap}}
+
+/* emergency stop: always visible, both pages */
+.gx-estop{position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:960;display:flex;align-items:center;gap:8px;padding:9px 16px 9px 12px;border-radius:999px;border:1px solid #ff6b8166;background:#2a0e15;color:#ffd0d8;font:600 14px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 24px #0007}
+.gx-estop:hover{background:#3a1019;border-color:#ff6b81}
+.gx-estop:focus-visible{outline:2px solid #ff8a9c;outline-offset:2px}
+.gx-estop-dot{width:12px;height:12px;border-radius:3px;background:#ff4d6a}
+.gx-estop-busy{background:#c81e3c;border-color:#ff8a9c;color:#fff}
+.gx-estop-busy .gx-estop-dot{background:#fff;animation:gx-pulse 1s ease-in-out infinite}
+.gx-estop-on{background:#ff4d6a;border-color:#ff4d6a;color:#1a0207}
+.gx-estop-on .gx-estop-dot{background:#1a0207}
+@keyframes gx-pulse{50%{opacity:.35}}
+@media (max-width:760px){.gx-estop{bottom:calc(66px + env(safe-area-inset-bottom))}}
+@media (prefers-reduced-motion:reduce){.gx-estop-busy .gx-estop-dot{animation:none}}
+/* hosted in a page header: icon only, in the layout flow so it never covers anything.
+   Stop = red square; stopped = filled button with a play triangle (Resume). */
+[data-gx-estop-slot]{display:flex;flex:none}
+[data-gx-estop-slot]:empty{display:none}
+[data-gx-estop-slot] .gx-estop{position:static;width:40px;height:40px;min-height:0;padding:0;gap:0;justify-content:center;border-radius:12px;box-shadow:none}
+[data-gx-estop-slot] .gx-estop-label{display:none}
+[data-gx-estop-slot] .gx-estop-dot{width:14px;height:14px}
+[data-gx-estop-slot] .gx-estop-on .gx-estop-dot{border-radius:0;clip-path:polygon(18% 0,100% 50%,18% 100%)}
+
+/* stop confirmation */
+.gx-confirm{text-align:left;border:1px solid #ff6b8166;border-radius:16px;padding:0;width:min(420px,calc(100vw - 32px));background:#1a0d12;color:#ffe3e8;font:14px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;box-shadow:0 24px 70px #000c;color-scheme:dark}
+.gx-confirm::backdrop{background:#000a}
+.gx-confirm form{display:flex;flex-direction:column;gap:12px;padding:20px}
+.gx-confirm h2{margin:0;font-size:17px}
+.gx-confirm p{margin:0;color:#ffc6d0}
+.gx-confirm-actions{justify-content:flex-end;margin-top:4px}
+.gx-danger{background:#ff4d6a;border-color:#ff4d6a;color:#1a0207;font-weight:650}
+.gx-danger:hover:enabled{background:#ff6b81}
+.gx-confirm .gx-btn{padding:8px 16px;font-size:14px}
+.gx-confirm .gx-btn:focus-visible{outline:2px solid #ffd0d8;outline-offset:2px}
+.gx-confirm-dontask{display:flex;align-items:center;gap:8px;font-size:13px;color:#ffc6d0;cursor:pointer;user-select:none}
+.gx-confirm-dontask[hidden]{display:none}
+.gx-confirm-dontask input{width:16px;height:16px;margin:0;accent-color:#7c8cff}

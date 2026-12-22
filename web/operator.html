@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#07080c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Max">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="color-scheme" content="dark">
+  <title>Max — Mac Operator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/meter.css">
+  <link rel="stylesheet" href="/activity.css">
+  <link rel="stylesheet" href="/mobile.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+
+  <div id="app" class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 2.8c-6.3 0-10.4 4.8-10.4 11.5v12.9c0 1 1.1 1.6 1.9 1l2.7-2 2.7 2.5c.6.6 1.6.6 2.2 0l2.9-2.7 2.9 2.7c.6.6 1.6.6 2.2 0l2.7-2.5 2.7 2c.8.6 1.9 0 1.9-1V14.3C26.4 7.6 22.3 2.8 16 2.8Z" fill="currentColor"/>
+            <circle cx="12.2" cy="14.1" r="1.9" fill="#090b10"/>
+            <circle cx="19.8" cy="14.1" r="1.9" fill="#090b10"/>
+            <path d="M13.2 19.2c1.7 1.2 4.1 1.2 5.8 0" fill="none" stroke="#090b10" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">Max</div>
+          <div class="brand-sub">Mac Operator</div>
+        </div>
+      </div>
+
+      <button id="newChat" class="new-chat">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        New session
+      </button>
+
+      <div class="side-section">
+        <div class="side-label">Model</div>
+        <button id="modelButton" class="model-card" title="Choose an OpenCode model">
+          <span id="modelDot" class="model-dot"></span>
+          <span class="model-card-text">
+            <span id="modelName" class="model-name">Loading models…</span>
+            <span id="modelMeta" class="model-meta">Connecting to OpenCode</span>
+          </span>
+          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <div class="side-section">
+        <div class="side-label">Status</div>
+        <div id="ghostRow" class="status-row" title="Click to start Max Pointer if offline">
+          <span id="ghostDot" class="dot"></span>
+          <span class="status-name">Max Pointer</span>
+          <span id="ghostStatus" class="status-value">checking</span>
+        </div>
+        <div id="ocRow" class="status-row" title="Click to start OpenCode if offline">
+          <span id="ocDot" class="dot"></span>
+          <span class="status-name">OpenCode</span>
+          <span id="ocStatus" class="status-value">checking</span>
+        </div>
+        <div class="status-row">
+          <span id="mcpDot" class="dot"></span>
+          <span class="status-name">Mac tools</span>
+          <span id="mcpStatus" class="status-value">checking</span>
+        </div>
+        <div class="status-row">
+          <span id="agentDot" class="dot"></span>
+          <span class="status-name">Operator agent</span>
+          <span id="agentStatus" class="status-value">checking</span>
+        </div>
+      </div>
+
+      <div class="side-spacer"></div>
+      <a class="side-action" href="/">Compact view</a>
+
+      <button class="side-action gx-open-btn" data-gx-open="screen" title="Watch the screen live">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 17h6M10 13.5V17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Live screen
+      </button>
+      <button class="side-action gx-open-btn" data-gx-open="activity" data-gx-mode title="Approvals and action log">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-5 4 10 2-5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Activity &amp; approvals
+      </button>
+      <button class="side-action gx-open-btn" data-gx-open="clipboard" title="Clipboard center">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="3.5" width="10" height="14" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.8v-.6c0-.3.2-.5.5-.5h4c.3 0 .5.2.5.5v.6M8 8.5h4M8 11.5h4M8 14.5h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Clipboard
+      </button>
+      <button class="side-action gx-open-btn" data-gx-open="routines" title="Saved routines">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h9M4 10h12M4 15h7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m14 13 3 2-3 2z" fill="currentColor"/></svg>
+        Routines
+      </button>
+      <button id="peekButton" class="side-action">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        Screen peek
+      </button>
+      <div class="side-foot">
+        <span class="local-dot"></span> Ghost UI
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <button id="menuButton" class="icon-button mobile-only" aria-label="Menu" aria-expanded="false" aria-controls="sidebar">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+          <span id="sessionTitle" class="session-title">New session</span>
+          <span id="busyBadge" class="busy-badge hidden"><span class="spinner"></span> working</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="peekTop" class="icon-button" title="Screen peek" aria-label="Screen peek">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          </button>
+          <button class="icon-button gx-key-btn" data-gx-key aria-label="Gemini API key"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4"/><path d="M10.5 12.5 20 3m-3 3 2.5 2.5M15 8l2 2"/></svg></button>
+          <button class="icon-button gx-open-btn" data-gx-open="activity" data-gx-mode title="Activity &amp; approvals" aria-label="Activity and approvals">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-5 4 10 2-5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="modelTop" class="model-pill" title="Choose model">model</button>
+        </div>
+      </header>
+
+      <section id="chat" class="chat" aria-live="polite">
+        <div id="welcome" class="welcome">
+          <div class="hero-mark">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M16 2.8c-6.3 0-10.4 4.8-10.4 11.5v12.9c0 1 1.1 1.6 1.9 1l2.7-2 2.7 2.5c.6.6 1.6.6 2.2 0l2.9-2.7 2.9 2.7c.6.6 1.6.6 2.2 0l2.7-2.5 2.7 2c.8.6 1.9 0 1.9-1V14.3C26.4 7.6 22.3 2.8 16 2.8Z" fill="currentColor"/>
+              <circle cx="12.2" cy="14.1" r="1.9" fill="#090b10"/>
+              <circle cx="19.8" cy="14.1" r="1.9" fill="#090b10"/>
+              <path d="M13.2 19.2c1.7 1.2 4.1 1.2 5.8 0" fill="none" stroke="#090b10" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h1>What should I do on your Mac?</h1>
+          <p>Ask me to open apps, click through websites, type, scroll, or arrange windows. I can see the screen and use the real mouse and keyboard.</p>
+          <div class="suggestions">
+            <button data-prompt="Open Chrome and search for the weather in San Francisco.">
+              <span class="sug-icon">◎</span>
+              <span><strong>Open a website</strong><small>Search the web in Chrome</small></span>
+            </button>
+            <button data-prompt="Take a screenshot and tell me what's on my screen.">
+              <span class="sug-icon">◉</span>
+              <span><strong>See my screen</strong><small>Describe what's visible</small></span>
+            </button>
+            <button data-prompt="Open TextEdit and write a short note called Ideas.">
+              <span class="sug-icon">✎</span>
+              <span><strong>Write a note</strong><small>Type into TextEdit</small></span>
+            </button>
+            <button data-prompt="Arrange my open windows so the main one is centered.">
+              <span class="sug-icon">▣</span>
+              <span><strong>Arrange windows</strong><small>Center the front window</small></span>
+            </button>
+          </div>
+          <div class="welcome-note">
+            <span class="pulse-dot"></span>
+            Max moves the real pointer, so you can watch every action.
+          </div>
+        </div>
+        <div id="messages" class="messages"></div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div id="micMeter" hidden><span>Mic on</span><canvas width="672" height="60" aria-label="Microphone level"></canvas><time>0:00</time></div>
+        <div id="liveBar" class="hidden">
+          <span id="liveStatus">Gemini Live</span>
+          <select data-gx-live-model class="gx-model-select" aria-label="Gemini Live model"></select>
+          <button type="button" class="icon-button gx-share-btn" data-gx-share aria-label="Share screen with Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13.5V8m-2.6 2.4L12 7.8l2.6 2.6"/></svg></button>
+          <button type="button" class="icon-button gx-share-btn" data-gx-ocr aria-label="Send on-screen text (OCR) to Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h2M18 4h2a1 1 0 0 1 1 1v2M21 17v2a1 1 0 0 1-1 1h-2M6 20H4a1 1 0 0 1-1-1v-2"/><path d="M7.5 15.5 10 8.5l2.5 7M8.3 13.3h3.4M14.5 11.5h3M16 9.5v6"/></svg></button>
+          <button id="speaker" type="button" class="icon-button" aria-label="Unmute Max"></button>
+          <button id="liveKey" class="panel-button">API key</button>
+          <button id="liveEnd" class="panel-button hidden">End live session</button>
+        </div>
+        <div id="recordingBar" class="recording-bar hidden">
+          <span id="liveTranscript" class="live-transcript">Listening…</span>
+          <button id="recordingStop" class="rec-stop">Stop &amp; transcribe</button>
+        </div>
+        <div id="transcribingBar" class="transcribing-bar hidden">
+          <span class="spinner"></span>
+          <span>Transcribing your voice…</span>
+        </div>
+        <div class="composer">
+          <button id="micButton" class="mic-button" title="Talk to Max" aria-label="Talk to Max">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.2" y="2.4" width="5.6" height="9.4" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.6M7.4 17.6h5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+          <textarea id="input" rows="1" placeholder="Tell Max what to do…" autocomplete="off" spellcheck="true"></textarea>
+          <button id="sendButton" class="send-button" title="Send" aria-label="Send">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M10.5 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="stopButton" class="stop-button hidden" title="Stop" aria-label="Stop">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.4" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <div class="composer-hint" id="privacyHint">Gemini Live sends speech, messages and requested screen data to Google.</div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="screenPanel" class="screen-panel hidden">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">Screen peek</div>
+        <div class="panel-sub">What Max sees right now</div>
+      </div>
+      <button id="closePeek" class="panel-close" aria-label="Close">×</button>
+    </div>
+    <div class="screen-frame">
+      <img id="screenImage" alt="Current Mac screen">
+      <div id="screenLoading" class="screen-loading">Loading…</div>
+    </div>
+    <div class="panel-foot">
+      <button id="refreshPeek" class="panel-button">Refresh</button>
+      <span id="peekMeta" class="peek-meta"></span>
+    </div>
+  </div>
+
+  <div id="modelModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">Choose a model</div>
+          <div class="modal-sub">Models with tool support can click, type and control your Mac.</div>
+        </div>
+        <button id="closeModel" class="panel-close" aria-label="Close">×</button>
+      </div>
+      <div class="model-search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.2 13.2 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="modelSearch" placeholder="Search models…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="model-filters">
+        <label><input type="checkbox" id="toolsOnly" checked> Tools only</label>
+        <label><input type="checkbox" id="freeOnly"> Free only</label>
+        <span id="modelCount" class="model-count"></span>
+      </div>
+      <div id="modelList" class="model-list"></div>
+      <div class="modal-foot">
+        <div id="variantRow" class="variant-row hidden">
+          <span class="variant-label">Reasoning</span>
+          <div id="variantChips" class="variant-chips"></div>
+        </div>
+        <button id="useModel" class="primary-button" disabled>Use model</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="menuBackdrop" class="menu-backdrop" hidden></div>
+  <nav class="bottom-nav" aria-label="Max">
+    <button type="button" data-nav="new" aria-label="New session"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>New</span></button>
+    <button type="button" data-nav="model" aria-label="Model"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 8h4v4H8z" fill="currentColor"/><path d="M8 2v2M12 2v2M8 16v2M12 16v2M2 8h2M2 12h2M16 8h2M16 12h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>Model</span></button>
+    <button type="button" data-gx-open="screen" aria-label="Screen"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 17h6M10 13.5V17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Screen</span></button>
+    <button type="button" data-gx-open="activity" data-gx-mode aria-label="Activity"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-5 4 10 2-5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Activity</span></button>
+    <button type="button" data-gx-open="clipboard" aria-label="Clipboard"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="3.5" width="10" height="14" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 8.5h4M8 11.5h4M8 14.5h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Clipboard</span></button>
+    <button type="button" data-nav="menu" aria-label="More"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></svg><span>More</span></button>
+  </nav>
+
+  <div id="toasts" class="toasts"></div>
+
+  <dialog id="keyDialog">
+    <form method="dialog">
+      <h2>Connect Gemini Live</h2>
+      <p>Enter your Google Gemini API key. Max keeps it in memory for this tab. Google API charges may apply.</p>
+      <input id="keyInput" type="password" placeholder="Gemini API key" aria-label="Gemini API key" autocomplete="off">
+      <button class="panel-button" value="cancel">Cancel</button>
+      <button class="panel-button" value="save">Use key</button>
+    </form>
+  </dialog>
+  <script src="/meter.js"></script>
+  <script src="/live.js"></script>
+  <script src="/app.js"></script>
+  <script src="/activity.js"></script>
+  <script src="/key.js"></script>
+  <script src="/live-model.js"></script>
+  <script src="/mobile.js"></script>
+</body>
+</html>

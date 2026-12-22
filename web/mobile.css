@@ -1,0 +1,115 @@
+/* Responsive + native-mobile layer for the full view (operator.html). Loaded after styles.css. */
+
+html, body { max-width: 100%; overflow-x: hidden; }
+.mobile-only, .bottom-nav { display: none; }
+.app, .main, .chat, .messages, .composer-wrap, .topbar, .topbar-title, .topbar-actions { min-width: 0; }
+.messages, .bubble, .tool-card { overflow-wrap: anywhere; }
+.messages pre, .bubble pre { max-width: 100%; overflow-x: auto; }
+.chat img, .messages img { max-width: 100%; height: auto; }
+.topbar-actions { flex-wrap: nowrap; }
+.model-pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#liveBar { flex-wrap: wrap; row-gap: 6px; padding: 0 2px; }
+#liveBar .gx-model-select { min-width: 0; max-width: min(240px, 46vw); }
+#liveStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 140px; }
+.composer textarea { min-width: 0; }
+
+/* Mid widths: collapse topbar labels before anything overflows. */
+@media (max-width: 1100px) {
+  .topbar { padding-left: 16px; padding-right: 16px; }
+  .session-title { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* Phones and narrow windows: native-app layout. */
+@media (max-width: 760px) {
+  .mobile-only { display: inline-flex; }
+
+  /* Sidebar becomes a slide-in sheet. */
+  .sidebar {
+    display: flex !important;
+    position: fixed; z-index: 880; inset: 0 auto 0 0;
+    width: min(300px, 86vw); flex-basis: auto;
+    padding: calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+    transform: translateX(-104%); transition: transform .24s cubic-bezier(.2,.8,.2,1);
+    overflow-y: auto; box-shadow: 20px 0 60px rgba(0,0,0,.5);
+  }
+  .app.menu-open .sidebar { transform: none; }
+  .menu-backdrop { position: fixed; inset: 0; z-index: 870; background: rgba(0,0,0,.5); }
+  .menu-backdrop[hidden] { display: none; }
+
+  .app { height: 100dvh; }
+  .topbar {
+    height: auto; min-height: 54px; flex-basis: auto;
+    padding: calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 10px) 6px calc(env(safe-area-inset-left) + 8px);
+    gap: 8px;
+  }
+  .topbar-title { gap: 6px; flex: 1 1 auto; }
+  .session-title { max-width: none; flex: 1; font-size: 14px; }
+  .topbar-actions { gap: 6px; }
+  .topbar-actions .gx-open-btn, #peekTop { display: none; }   /* in the bottom bar instead */
+  .model-pill { max-width: 34vw; }
+  .icon-button { min-width: 40px; min-height: 40px; }
+
+  .chat { padding: 16px calc(env(safe-area-inset-right) + 12px) 12px calc(env(safe-area-inset-left) + 12px); }
+  .composer-wrap {
+    padding: 0 calc(env(safe-area-inset-right) + 10px) 8px calc(env(safe-area-inset-left) + 10px);
+    margin-bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+  .composer { border-radius: 16px; }
+  .composer textarea { font-size: 16px; }   /* no iOS zoom-on-focus */
+  .mic-button, .send-button, .stop-button { min-width: 42px; min-height: 42px; }
+
+  .bottom-nav {
+    display: grid; grid-template-columns: repeat(6, 1fr);
+    position: fixed; z-index: 860; left: 0; right: 0; bottom: 0;
+    padding: 4px calc(env(safe-area-inset-right) + 4px) calc(env(safe-area-inset-bottom) + 4px) calc(env(safe-area-inset-left) + 4px);
+    background: rgba(10, 11, 17, .94); border-top: 1px solid rgba(255,255,255,.08);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  }
+  .bottom-nav button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 50px; border: 0; background: none; color: #9aa0b4; font: inherit; font-size: 10.5px;
+    border-radius: 10px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-nav button:active, .bottom-nav button[aria-current=true] { color: #eef0f7; background: rgba(124,140,255,.14); }
+  .bottom-nav svg { width: 22px; height: 22px; }
+  .bottom-nav button[data-gx-mode=paused] { color: #ffb3c0; }
+
+  .gx-approvals { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .toasts { bottom: calc(70px + env(safe-area-inset-bottom)) !important; }
+  .gx-drawer {
+    width: 100vw; border-left: 0;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+  }
+  .gx-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .gx-tabs::-webkit-scrollbar { display: none; }
+  .gx-tabs button { white-space: nowrap; }
+  .screen-panel { width: 100vw; padding-bottom: env(safe-area-inset-bottom); }
+  .modal-card { width: 100%; max-height: calc(100dvh - 20px); }
+}
+
+/* Very narrow: icons only. */
+@media (max-width: 400px) {
+  .bottom-nav button span { display: none; }
+  .bottom-nav button { min-height: 46px; }
+  .composer-wrap { margin-bottom: calc(54px + env(safe-area-inset-bottom)); }
+  .model-pill { max-width: 28vw; }
+  .gx-head strong { display: none; }
+}
+
+/* Installed as an app (Add to Home Screen): no browser chrome, so keep content off the notch. */
+@media (display-mode: standalone) {
+  body { -webkit-user-select: none; user-select: none; }
+  textarea, input, .bubble, .gx-clip-text { -webkit-user-select: text; user-select: text; }
+}
+
+.gx-clip-text { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 12.5px; max-height: 9em; }
+.gx-clip-input { min-height: 72px; font-size: 16px; }
+
+/* Top bar: the action buttons keep their size; the session title is what shrinks (with an ellipsis). */
+.topbar { gap: 8px; }
+.topbar-title { flex: 1 1 auto; }
+.topbar-actions { flex: 0 0 auto; }
+.busy-badge { flex: none; white-space: nowrap; }
+@media (max-width: 400px) {
+  .busy-badge { font-size: 0; gap: 0; padding: 5px; }   /* spinner only */
+}

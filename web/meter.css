@@ -1,0 +1,11 @@
+#micMeter:not([hidden]) {
+  display:flex; align-items:center; gap:10px; padding:6px 10px;
+  max-width:850px; margin:0 auto 9px; background:#30202c;
+  color:#ffb9ca; font-size:12px; border-radius:10px;
+}
+#micMeter span::before {
+  content:""; display:inline-block; width:7px; height:7px; border-radius:50%;
+  background:#ff698e; margin-right:6px; vertical-align:1px;
+}
+#micMeter time {font-variant-numeric:tabular-nums}
+#micMeter canvas {flex:1; min-width:0; height:30px; width:0}

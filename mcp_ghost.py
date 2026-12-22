@@ -1,0 +1,1683 @@
+#!/usr/bin/env python3
+"""
+Ghost Pointer MCP server for OpenCode.
+
+A small, dependency-free MCP stdio server that exposes the macOS Ghost Pointer
+daemon (mouse, keyboard, scroll, OCR, screenshots, windows) as structured tools.
+It runs locally on the Mac and talks to ghostd over ~/.ghostpointer/ghost.sock.
+
+Protocol: MCP JSON-RPC 2.0 over stdio (newline-delimited JSON; Content-Length
+framing is also accepted for compatibility).
+"""
+
+import base64
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.error
+import urllib.request
+
+HOME = os.path.expanduser("~")
+BASE = os.path.join(HOME, ".ghostpointer")
+SOCK = os.path.join(BASE, "ghost.sock")
+LOG = os.path.join(BASE, "agent", "mcp.log")
+SIPS = "/usr/bin/sips"
+OPEN = "/usr/bin/open"
+FFMPEG_CANDIDATES = [
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "ffmpeg",
+]
+
+
+def log(msg):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg) + "\n")
+    except Exception:
+        pass
+
+
+class ToolError(Exception):
+    pass
+
+
+class InputHalted(ToolError):
+    """ghostd stopped or refused input: the user pressed Escape / the stop button, took over the
+    mouse or keyboard, focus left the target window, or the task was cancelled. The task must end;
+    never retry it automatically."""
+    halt = True
+
+    def __init__(self, res):
+        res = res if isinstance(res, dict) else {}
+        super().__init__(res.get("error") or "Max is stopped.")
+        self.reason = res.get("reason") or "stopped"
+        self.latched = bool(res.get("stopped"))
+        self.typed = res.get("typed")
+
+
+# ---------------------------------------------------------------------------
+# ghostd transport
+# ---------------------------------------------------------------------------
+
+def daemon(req, timeout=180):
+    """Send one JSON command to ghostd and return its JSON reply."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(SOCK)
+        s.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
+        buf = b""
+        while b"\n" not in buf:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > 50_000_000:
+                raise ToolError("ghostd response too large")
+        if not buf:
+            raise ToolError("ghostd closed the connection")
+        line = buf.split(b"\n", 1)[0].decode("utf-8", "replace")
+        res = json.loads(line)
+        if isinstance(res, dict) and not res.get("ok") and (res.get("stopped") or res.get("aborted")):
+            raise InputHalted(res)
+        return res
+    except (socket.error, OSError) as e:
+        raise ToolError("ghostd is not running (cannot connect to %s): %s" % (SOCK, e))
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def safety_state(timeout=2.0):
+    """ghostd's safety state ({"stopped", "reason", "stop_seq", "running", ...}), or None when ghostd
+    is unreachable or too old to have one."""
+    try:
+        res = daemon({"cmd": "safety"}, timeout=timeout)
+    except ToolError:
+        return None
+    return res.get("safety") if isinstance(res, dict) and res.get("ok") else None
+
+
+def safety_command(cmd, timeout=3.0, **kw):
+    """estop / arm / abort / busy. Returns the reply or None when ghostd is unreachable."""
+    try:
+        return daemon(dict(kw, cmd=cmd), timeout=timeout)
+    except ToolError:
+        return None
+
+
+def abort_input(reason="cancelled"):
+    """End the desktop command in progress (no latch): used when a task is cancelled."""
+    return safety_command("abort", reason=reason)
+
+
+def need_ok(res, context):
+    if not isinstance(res, dict) or not res.get("ok"):
+        msg = res.get("error") if isinstance(res, dict) else None
+        raise ToolError(context + (": " + str(msg) if msg else ""))
+    return res
+
+
+def call_ghost(req, context, timeout=180):
+    return need_ok(daemon(req, timeout=timeout), context)
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+
+def num(args, name, default=None, minimum=None, maximum=None):
+    if name not in args or args.get(name) is None:
+        if default is None:
+            raise ToolError("missing required number: " + name)
+        return default
+    try:
+        v = float(args[name])
+    except (TypeError, ValueError):
+        raise ToolError("%s must be a number" % name)
+    if minimum is not None and v < minimum:
+        raise ToolError("%s must be >= %s" % (name, minimum))
+    if maximum is not None and v > maximum:
+        raise ToolError("%s must be <= %s" % (name, maximum))
+    return v
+
+
+def int_arg(args, name, default, minimum=None, maximum=None):
+    v = int(round(num(args, name, default, minimum, maximum)))
+    return v
+
+
+def str_arg(args, name, default=""):
+    v = args.get(name, default)
+    return v if isinstance(v, str) else str(v)
+
+
+def bool_arg(args, name, default=False):
+    v = args.get(name, default)
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
+
+def point_arg(args, name):
+    """Accept [x,y] for a point argument."""
+    v = args.get(name)
+    if not isinstance(v, (list, tuple)) or len(v) < 2:
+        return None
+    try:
+        return [float(v[0]), float(v[1])]
+    except (TypeError, ValueError):
+        return None
+
+
+def region_arg(args):
+    v = args.get("region")
+    if v is None:
+        return None
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        raise ToolError("region must be [x, y, width, height]")
+    try:
+        return [float(x) for x in v]
+    except (TypeError, ValueError):
+        raise ToolError("region values must be numbers")
+
+
+def rnd(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return v
+    return int(round(f))
+
+
+def png_size(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(33)
+        if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+            w, h = struct.unpack(">II", head[16:24])
+            return int(w), int(h)
+    except Exception:
+        pass
+    return None
+
+
+def fmt_screen(st):
+    screens = st.get("screens") or []
+    main = next((s for s in screens if s.get("main")), screens[0] if screens else {})
+    return main
+
+
+def screenshot_content(region=None, include_cursor=False):
+    st = need_ok(daemon({"cmd": "status"}), "could not read screen status")
+    main = fmt_screen(st)
+    logical_w = float(main.get("w") or 1728)
+    logical_h = float(main.get("h") or 1117)
+
+    req = {"cmd": "screenshot"}
+    if region:
+        req["region"] = region
+        target_w = float(region[2])
+    else:
+        target_w = logical_w
+    if include_cursor:
+        req["cursor"] = True
+
+    fd, png = tempfile.mkstemp(prefix="gp-shot-", suffix=".png", dir="/tmp")
+    os.close(fd)
+    try:
+        req["path"] = png
+        res = need_ok(daemon(req, timeout=60), "screenshot failed")
+        src = res.get("path") or png
+        size = png_size(src)
+        if not size:
+            raise ToolError("screenshot did not produce a readable PNG")
+        pw, ph = size
+        # Keep the returned image at logical-point scale so coordinates read
+        # from the image match click coordinates (Retina screenshots are 2x).
+        if target_w <= 0:
+            target_w = pw
+        target_w = int(round(min(target_w, 1800)))
+        fd2, jpg = tempfile.mkstemp(prefix="gp-shot-", suffix=".jpg", dir="/tmp")
+        os.close(fd2)
+        try:
+            proc = subprocess.run(
+                [SIPS, "--resampleWidth", str(max(1, target_w)),
+                 "-s", "format", "jpeg", "-s", "formatOptions", "72",
+                 src, "--out", jpg],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+            )
+            if proc.returncode != 0 or not os.path.exists(jpg) or os.path.getsize(jpg) == 0:
+                raise ToolError("could not convert screenshot: " + proc.stderr.decode("utf-8", "replace")[:300])
+            with open(jpg, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+        finally:
+            try:
+                os.unlink(jpg)
+            except OSError:
+                pass
+        front = st.get("frontmost", "")
+        meta = {
+            "ok": True,
+            "image": "%dx%d px" % (target_w, int(round(target_w * ph / max(1, pw)))),
+            "logical_screen": "%dx%d points" % (int(round(logical_w)), int(round(logical_h))),
+            "frontmost": front,
+            "pointer": {"x": rnd(st.get("x", 0)), "y": rnd(st.get("y", 0))},
+            "note": "Image pixels are 1:1 with logical screen points; use these coordinates for click/scroll.",
+        }
+        if region:
+            meta["region"] = [rnd(x) for x in region]
+        return [
+            {"type": "image", "data": b64, "mimeType": "image/jpeg"},
+            {"type": "text", "text": json.dumps(meta, separators=(",", ":"))},
+        ]
+    finally:
+        try:
+            os.unlink(png)
+        except OSError:
+            pass
+
+
+def capture_jpeg(max_width=1600, quality=55, include_cursor=True):
+    """Full-screen JPEG at logical-point scale (capped), for live screen sharing.
+
+    Returns (jpeg_bytes, width_px, logical_width_points).
+    """
+    st = need_ok(daemon({"cmd": "status"}, timeout=10), "could not read screen status")
+    logical_w = float(fmt_screen(st).get("w") or 1728)
+    width = int(round(min(logical_w, max_width)))
+    fd, png = tempfile.mkstemp(prefix="gp-live-", suffix=".png", dir="/tmp")
+    os.close(fd)
+    fd2, jpg = tempfile.mkstemp(prefix="gp-live-", suffix=".jpg", dir="/tmp")
+    os.close(fd2)
+    try:
+        req = {"cmd": "screenshot", "path": png}
+        if include_cursor:
+            req["cursor"] = True
+        res = need_ok(daemon(req, timeout=30), "screenshot failed")
+        proc = subprocess.run(
+            [SIPS, "--resampleWidth", str(width), "-s", "format", "jpeg",
+             "-s", "formatOptions", str(int(quality)), res.get("path") or png, "--out", jpg],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        if proc.returncode != 0 or not os.path.getsize(jpg):
+            raise ToolError("could not encode screen frame")
+        with open(jpg, "rb") as f:
+            return f.read(), width, int(round(logical_w))
+    finally:
+        for path in (png, jpg):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def ocr_text(region=None, max_items=150, min_conf=0.20):
+    req = {"cmd": "ocr"}
+    if region:
+        req["region"] = region
+    res = need_ok(daemon(req, timeout=120), "OCR failed")
+    items = res.get("items") or []
+    out = []
+    for it in items:
+        try:
+            conf = float(it.get("conf", 0))
+        except (TypeError, ValueError):
+            conf = 0.0
+        text = (it.get("text") or "").strip()
+        if not text or conf < min_conf:
+            continue
+        out.append(it)
+    truncated = False
+    if len(out) > max_items:
+        out = out[:max_items]
+        truncated = True
+    lines = ["OCR %d item%s%s; format: (center_x,center_y) (w x h) \"text\"" % (
+        len(out), "" if len(out) == 1 else "s",
+        " (truncated)" if truncated else "")]
+    if region:
+        lines[0] += " region=%s" % json.dumps([rnd(x) for x in region], separators=(",", ":"))
+    for it in out:
+        lines.append("(%s,%s) (%sx%s) %s" % (
+            rnd(it.get("cx", 0)), rnd(it.get("cy", 0)),
+            rnd(it.get("w", 0)), rnd(it.get("h", 0)),
+            json.dumps((it.get("text") or "").strip(), ensure_ascii=False)))
+    if not out:
+        lines.append("(no readable text found)")
+    return "\n".join(lines)
+
+
+def windows_data(app_filter="", all_layers=False):
+    res = need_ok(daemon({"cmd": "windows"}), "could not list windows")
+    st = need_ok(daemon({"cmd": "status"}), "could not read status")
+    front = (st.get("frontmost") or "").lower()
+    needle = (app_filter or "").strip().lower()
+    out = []
+    for w in res.get("windows") or []:
+        try:
+            layer = int(w.get("layer", 0))
+        except (TypeError, ValueError):
+            layer = 0
+        if not all_layers and layer != 0:
+            continue
+        owner = w.get("owner") or ""
+        title = w.get("name") or ""
+        if needle and needle not in owner.lower() and needle not in title.lower():
+            continue
+        try:
+            ww = float(w.get("w", 0))
+            hh = float(w.get("h", 0))
+        except (TypeError, ValueError):
+            continue
+        if ww < 40 or hh < 30:
+            continue
+        out.append({
+            "app": owner,
+            "title": title[:100],
+            "x": rnd(w.get("x", 0)), "y": rnd(w.get("y", 0)),
+            "w": rnd(ww), "h": rnd(hh),
+            "pid": w.get("pid"),
+            "frontmost": bool(front and owner.lower() == front),
+        })
+    return st, out
+
+
+def list_apps_data(query=""):
+    q = (query or "").strip().lower()
+    st = need_ok(daemon({"cmd": "status"}), "could not read status")
+    st2, wins = windows_data(all_layers=False)
+    running = []
+    for w in wins:
+        name = w.get("app") or ""
+        if name and name not in running:
+            running.append(name)
+    installed = []
+    for d in ("/Applications", "/System/Applications", os.path.join(HOME, "Applications")):
+        try:
+            for name in sorted(os.listdir(d)):
+                if name.endswith(".app"):
+                    installed.append(name[:-4])
+        except OSError:
+            pass
+    seen = set()
+    installed = [x for x in installed if not (x in seen or seen.add(x))]
+    if q:
+        running = [x for x in running if q in x.lower()]
+        installed = [x for x in installed if q in x.lower()]
+    return st, running[:100], installed[:200]
+
+
+# ---------------------------------------------------------------------------
+# Tool implementations
+# ---------------------------------------------------------------------------
+
+def t_computer_status(args):
+    st = need_ok(daemon({"cmd": "status"}), "could not read ghost status")
+    main = fmt_screen(st)
+    out = {
+        "ok": True,
+        "ghost_version": st.get("version"),
+        "accessibility": bool(st.get("trusted")),
+        "frontmost": st.get("frontmost", ""),
+        "pointer": {"x": rnd(st.get("x", 0)), "y": rnd(st.get("y", 0))},
+        "pointer_mode": st.get("pointer", "real"),
+        "overlay": bool(st.get("overlay")),
+        "main_screen": {"x": rnd(main.get("x", 0)), "y": rnd(main.get("y", 0)),
+                        "w": rnd(main.get("w", 0)), "h": rnd(main.get("h", 0)),
+                        "scale": main.get("scale", 1)},
+        "screens": [{"x": rnd(s.get("x", 0)), "y": rnd(s.get("y", 0)),
+                     "w": rnd(s.get("w", 0)), "h": rnd(s.get("h", 0)),
+                     "main": bool(s.get("main"))} for s in st.get("screens", [])],
+    }
+    return out
+
+
+def t_list_windows(args):
+    app = str_arg(args, "app", "")
+    all_layers = bool_arg(args, "all_layers", False)
+    st, wins = windows_data(app, all_layers)
+    return {
+        "ok": True,
+        "frontmost": st.get("frontmost", ""),
+        "count": len(wins),
+        "windows": wins,
+        "note": "Windows are ordered front to back. Use app/title/nth with the window tool.",
+    }
+
+
+def t_list_apps(args):
+    query = str_arg(args, "query", "")
+    st, running, installed = list_apps_data(query)
+    return {
+        "ok": True,
+        "frontmost": st.get("frontmost", ""),
+        "running": running,
+        "installed": installed,
+        "note": "Use open_app with the exact app name to launch or switch.",
+    }
+
+
+def t_screenshot(args):
+    region = region_arg(args)
+    include_cursor = bool_arg(args, "include_cursor", False)
+    return screenshot_content(region, include_cursor)
+
+
+def t_get_ocr(args):
+    region = region_arg(args)
+    max_items = int_arg(args, "max_items", 150, 1, 400)
+    min_conf = num(args, "min_conf", 0.20, 0.0, 1.0)
+    return [{"type": "text", "text": ocr_text(region, max_items, min_conf)}]
+
+
+def t_click_text(args):
+    text = str_arg(args, "text", "").strip()
+    if not text:
+        raise ToolError("text is required")
+    req = {"cmd": "clicktext", "text": text,
+           "nth": int_arg(args, "nth", 0, 0, 100),
+           "human": bool_arg(args, "human", True),
+           "exact": bool_arg(args, "exact", False),
+           "button": str_arg(args, "button", "left"),
+           "count": int_arg(args, "count", 1, 1, 3),
+           "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    region = region_arg(args)
+    if region:
+        req["region"] = region
+    offset = point_arg(args, "offset")
+    if offset:
+        req["offset"] = offset
+    res = daemon(req, timeout=180)
+    if not res.get("ok"):
+        msg = res.get("error", "text not found")
+        raise ToolError(msg + " — take a screenshot/get_ocr, scroll if needed, or try a different label")
+    return res
+
+
+def t_click(args):
+    x = num(args, "x")
+    y = num(args, "y")
+    req = {"cmd": "click", "at": [x, y],
+           "button": str_arg(args, "button", "left"),
+           "count": int_arg(args, "count", 1, 1, 3),
+           "human": bool_arg(args, "human", True),
+           "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    res = daemon(req, timeout=180)
+    need_ok(res, "click failed")
+    return {"ok": True, "x": rnd(res.get("x", x)), "y": rnd(res.get("y", y)),
+            "button": req["button"], "count": req["count"]}
+
+
+def t_move_pointer(args):
+    x = num(args, "x")
+    y = num(args, "y")
+    human = bool_arg(args, "human", True)
+    req = {"cmd": "move", "x": x, "y": y, "human": human,
+           "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    res = need_ok(daemon(req, timeout=180), "move failed")
+    return {"ok": True, "x": rnd(res.get("x", x)), "y": rnd(res.get("y", y))}
+
+
+def t_drag(args):
+    fx = num(args, "from_x")
+    fy = num(args, "from_y")
+    tx = num(args, "to_x")
+    ty = num(args, "to_y")
+    req = {"cmd": "drag", "from": [fx, fy], "to": [tx, ty],
+           "button": str_arg(args, "button", "left"),
+           "human": bool_arg(args, "human", True),
+           "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    res = need_ok(daemon(req, timeout=180), "drag failed")
+    return {"ok": True, "to": {"x": rnd(res.get("x", tx)), "y": rnd(res.get("y", ty))}}
+
+
+def t_scroll(args):
+    dy = num(args, "dy")
+    dx = num(args, "dx", 0)
+    req = {"cmd": "scroll", "dy": dy, "dx": dx,
+           "human": bool_arg(args, "human", True),
+           "unit": str_arg(args, "unit", "pixel"),
+           "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    if "x" in args and "y" in args:
+        req["at"] = [num(args, "x"), num(args, "y")]
+    res = daemon(req, timeout=180)
+    need_ok(res, "scroll failed")
+    return {"ok": True, "dy": dy, "dx": dx, "at": req.get("at")}
+
+
+def t_type_text(args):
+    text = str_arg(args, "text", "")
+    if not text:
+        raise ToolError("text is required")
+    app = str_arg(args, "app", "").strip()
+    if not app:
+        raise ToolError("app is required; focus and verify the intended app first")
+    req = {"cmd": "type", "text": text, "expect_app": str_arg(args, "app", "").strip(),
+           "human": bool_arg(args, "human", True),
+           "wpm": num(args, "wpm", 62.0, 12.0, 400.0),
+           "typos": num(args, "typos", 0.0, 0.0, 0.3),
+           "speed": num(args, "speed", 1.0, 0.3, 6.0)}
+    res = need_ok(daemon(req, timeout=600), "type failed")
+    return {"ok": True, "chars": res.get("chars", len(text)), "human": req["human"], "app": app, "outcome": "Events posted; field acceptance unverified. Observe before claiming success."}
+
+
+def t_press_key(args):
+    keys = str_arg(args, "keys", "").strip()
+    if not keys:
+        raise ToolError("keys is required")
+    app = str_arg(args, "app", "").strip()
+    if not app:
+        raise ToolError("app is required; focus and verify the intended app first")
+    res = daemon({"cmd": "key", "keys": keys, "expect_app": str_arg(args, "app", "").strip()}, timeout=60)
+    need_ok(res, "key press failed")
+    return {"ok": True, "keys": keys, "app": app, "outcome": "Key events posted; effect unverified. Observe before claiming success."}
+
+
+def t_window(args):
+    action = str_arg(args, "action", "").strip().lower()
+    app = str_arg(args, "app", "front").strip() or "front"
+    title = str_arg(args, "title", "")
+    nth = int_arg(args, "nth", 0, 0, 100)
+    if action in ("list", "ls", "windows"):
+        st, wins = windows_data(app if app != "front" else "", bool_arg(args, "all_layers", False))
+        if title:
+            needle = title.lower()
+            wins = [w for w in wins if needle in (w.get("title") or "").lower()]
+        return {"ok": True, "frontmost": st.get("frontmost", ""), "windows": wins}
+
+    cmds = {
+        "move": "winmove", "resize": "winresize", "frame": "winframe",
+        "maximize": "winmax", "max": "winmax", "restore": "winrestore",
+        "center": "wincenter", "fullscreen": "winfull", "full": "winfull",
+        "minimize": "winmin", "min": "winmin", "raise": "winraise",
+    }
+    if action not in cmds:
+        raise ToolError("action must be one of: list, move, resize, frame, maximize, restore, center, fullscreen, minimize, raise")
+    req = {"cmd": cmds[action], "app": app, "nth": nth,
+           "speed": num(args, "speed", 1.0, 0.15, 4.0),
+           "raw": bool_arg(args, "raw", False),
+           "pointer": bool_arg(args, "pointer", True)}
+    if title:
+        req["title"] = title
+    if action == "move":
+        req["x"] = num(args, "x")
+        req["y"] = num(args, "y")
+    elif action == "resize":
+        req["w"] = num(args, "w")
+        req["h"] = num(args, "h")
+        req["anchor"] = str_arg(args, "anchor", "topleft")
+    elif action == "frame":
+        req["x"] = num(args, "x")
+        req["y"] = num(args, "y")
+        req["w"] = num(args, "w")
+        req["h"] = num(args, "h")
+    elif action in ("fullscreen", "full"):
+        req["state"] = str_arg(args, "state", "toggle")
+    res = daemon(req, timeout=180)
+    need_ok(res, "window %s failed" % action)
+    return res
+
+
+def t_open_app(args):
+    app = str_arg(args, "app", "").strip()
+    target = str_arg(args, "target", "").strip()
+    if not app and not target:
+        raise ToolError("provide app and/or target")
+    if target.startswith("~"):
+        target = os.path.expanduser(target)
+    cmd = [OPEN]
+    if app:
+        cmd += ["-a", app]
+    if target:
+        cmd.append(target)
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    except Exception as e:
+        raise ToolError("could not open: %s" % e)
+    if p.returncode != 0:
+        raise ToolError((p.stderr or p.stdout).decode("utf-8", "replace").strip() or "open failed")
+    time.sleep(0.35)
+    return {"ok": True, "app": app or None, "target": target or None}
+
+
+def t_focus_app(args):
+    app = str_arg(args, "app", "").strip()
+    if not app:
+        raise ToolError("app is required")
+    res = daemon({"cmd": "winraise", "app": app}, timeout=30)
+    if isinstance(res, dict) and res.get("ok"):
+        return {"ok": True, "app": app, "method": "accessibility"}
+    # Fallback when the app has no open AX window (or is not running).
+    try:
+        p = subprocess.run([OPEN, "-a", app], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except Exception as e:
+        raise ToolError("could not focus %s: %s" % (app, e))
+    if p.returncode != 0:
+        raise ToolError((p.stderr or p.stdout).decode("utf-8", "replace").strip() or "focus failed")
+    time.sleep(0.35)
+    return {"ok": True, "app": app, "method": "open"}
+
+
+def t_inspect_at(args):
+    x = num(args, "x")
+    y = num(args, "y")
+    res = daemon({"cmd": "axat", "x": x, "y": y}, timeout=30)
+    need_ok(res, "could not inspect that point")
+    keep = {}
+    for k in ("role", "subrole", "title", "desc", "value", "editable", "enabled",
+              "valueSettable", "isTextInput", "chain"):
+        if k in res:
+            keep[k] = res[k]
+    keep["ok"] = True
+    keep["x"] = rnd(x)
+    keep["y"] = rnd(y)
+    if bool_arg(args, "include_attrs", False):
+        keep["attrs"] = res.get("attrs", [])
+    return keep
+
+
+def t_wait(args):
+    seconds = num(args, "seconds", 0.5, 0.0, 10.0)
+    time.sleep(seconds)
+    return {"ok": True, "seconds": seconds}
+
+
+# ---------------------------------------------------------------------------
+# Tool catalog
+# ---------------------------------------------------------------------------
+
+TOOLS = [
+    {
+        "name": "computer_status",
+        "description": "Read the Mac's current state: frontmost app, real pointer position, pointer mode, Accessibility status, and screen sizes. Call this first when you are unsure where you are. Coordinates are logical points with a top-left origin.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "handler": t_computer_status,
+    },
+    {
+        "name": "list_windows",
+        "description": "List visible app windows with app name, window title, position and size (logical points). Use it to find a window before focusing or moving it. Optionally filter with app (substring of app or title).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Optional substring of app name or window title."},
+                "all_layers": {"type": "boolean", "description": "Include non-normal layers such as menus. Usually false."},
+            },
+            "additionalProperties": False,
+        },
+        "handler": t_list_windows,
+    },
+    {
+        "name": "list_apps",
+        "description": "List running and installed applications. Use it when you are not sure of an app's exact name before calling open_app.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Optional case-insensitive name filter."}},
+            "additionalProperties": False,
+        },
+        "handler": t_list_apps,
+    },
+    {
+        "name": "screenshot",
+        "description": "Capture the screen (or a region) and return a JPEG image plus current frontmost app and pointer position. The image is scaled 1:1 with logical points, so pixel coordinates in the image equal click coordinates. Use it to see layout, icons, colors and dialogs. For text-heavy UIs also call get_ocr. Set include_cursor=true to see the mouse pointer in the image.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
+                           "description": "Optional [x, y, width, height] in logical points."},
+                "include_cursor": {"type": "boolean", "description": "Include the mouse pointer in the image."},
+            },
+            "additionalProperties": False,
+        },
+        "handler": t_screenshot,
+    },
+    {
+        "name": "get_ocr",
+        "description": "Read all visible text using Apple Vision OCR. Returns lines with their center coordinates and boxes in logical points, top-to-bottom. Use this to find exact labels, verify page text, or locate a control when you cannot rely on the image alone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
+                           "description": "Optional [x, y, width, height] in logical points."},
+                "max_items": {"type": "integer", "minimum": 1, "maximum": 400, "description": "Maximum OCR lines to return (default 150)."},
+                "min_conf": {"type": "number", "minimum": 0, "maximum": 1, "description": "Minimum OCR confidence (default 0.20)."},
+            },
+            "additionalProperties": False,
+        },
+        "handler": t_get_ocr,
+    },
+    {
+        "name": "click_text",
+        "description": "Find visible text with OCR and click its center like a person. This is the preferred way to click buttons, links, tabs, menu items, fields and checkboxes when a visible label exists. Supports nth match, exact matching, left/right/middle click, and double click.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Visible text to find (substring by default)."},
+                "nth": {"type": "integer", "minimum": 0, "description": "Which match to click (0 = best/first)."},
+                "exact": {"type": "boolean", "description": "Require an exact whole-line match."},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default left)."},
+                "count": {"type": "integer", "minimum": 1, "maximum": 3, "description": "Click count (2 = double click)."},
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
+                           "description": "Optional OCR search region [x,y,w,h]."},
+                "offset": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                           "description": "Optional [dx,dy] added to the matched center."},
+                "human": {"type": "boolean", "description": "Human-like pointer travel (default true)."},
+                "speed": {"type": "number", "minimum": 0.25, "maximum": 4, "description": "Motion speed multiplier."},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        "handler": t_click_text,
+    },
+    {
+        "name": "click",
+        "description": "Click at exact screen coordinates in logical points. Use after screenshot/get_ocr when there is no reliable text label (icons, canvas, blank fields). For labeled buttons prefer click_text. count=2 double-clicks; button=right opens a context menu.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                "count": {"type": "integer", "minimum": 1, "maximum": 3},
+                "human": {"type": "boolean", "description": "Human-like pointer travel (default true)."},
+                "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+        "handler": t_click,
+    },
+    {
+        "name": "move_pointer",
+        "description": "Move the real mouse pointer without clicking. Use for hover menus, tooltips, or to position before scrolling. Most click/scroll tools already move the pointer as needed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "human": {"type": "boolean"}, "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+        "handler": t_move_pointer,
+    },
+    {
+        "name": "drag",
+        "description": "Press and drag from one point to another. Use for selecting text, moving sliders, dragging files, or rearranging items. Coordinates are logical points.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "from_x": {"type": "number"}, "from_y": {"type": "number"},
+                "to_x": {"type": "number"}, "to_y": {"type": "number"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                "human": {"type": "boolean"}, "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
+            },
+            "required": ["from_x", "from_y", "to_x", "to_y"],
+            "additionalProperties": False,
+        },
+        "handler": t_drag,
+    },
+    {
+        "name": "scroll",
+        "description": "Scroll like a person at the current pointer or at x,y. Positive dy scrolls down (content moves up), negative dy scrolls up; dx scrolls horizontally. Pixel units. If several panes are visible, pass x,y over the pane you want to scroll.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dy": {"type": "number", "description": "Vertical scroll amount; positive = down."},
+                "dx": {"type": "number", "description": "Horizontal scroll amount; default 0."},
+                "x": {"type": "number", "description": "Optional pointer x to scroll over."},
+                "y": {"type": "number", "description": "Optional pointer y to scroll over."},
+                "unit": {"type": "string", "enum": ["pixel", "line"], "description": "Scroll units (default pixel)."},
+                "human": {"type": "boolean", "description": "Human-like flicking (default true)."},
+                "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
+            },
+            "required": ["dy"],
+            "additionalProperties": False,
+        },
+        "handler": t_scroll,
+    },
+    {
+        "name": "type_text",
+        "description": "Type text into the currently focused control. This does not click for you: first click/focus the field and verify it is active. Pass app (the app you focused) so typing is refused if another app is in front. Typing is bound to the app and window that have focus when it starts and stops at once if focus moves, the user touches the mouse/keyboard, or presses Escape. Human-like rhythm by default; set human=false for long text or speed. Newlines press Return and tabs press Tab.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to type. Supports newlines and tabs."},
+                "app": {"type": "string", "description": "The app that must be frontmost (name or bundle id substring, e.g. 'Code', 'TextEdit'). Required."},
+                "human": {"type": "boolean", "description": "Human-like typing (default true). Use false for long text."},
+                "wpm": {"type": "number", "minimum": 12, "maximum": 400, "description": "Typing speed in words per minute for human mode (default 62)."},
+                "typos": {"type": "number", "minimum": 0, "maximum": 0.3, "description": "Optional typo rate for human mode (default 0)."},
+                "speed": {"type": "number", "minimum": 0.3, "maximum": 6, "description": "Overall typing speed multiplier."},
+            },
+            "required": ["text", "app"],
+            "additionalProperties": False,
+        },
+        "handler": t_type_text,
+    },
+    {
+        "name": "press_key",
+        "description": "Press a key or keyboard shortcut. Examples: enter, tab, esc, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, cmd+a, cmd+c, cmd+v, cmd+z, cmd+s, cmd+f, cmd+l, cmd+t, cmd+w, cmd+r, cmd+[, cmd+], cmd+shift+t, cmd+space, cmd+tab. Use plus signs between modifiers and key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"keys": {"type": "string", "description": "Key combo, e.g. cmd+l or enter."},
+                           "app": {"type": "string", "description": "Required: refuse unless this app is frontmost."}},
+            "required": ["keys", "app"],
+            "additionalProperties": False,
+        },
+        "handler": t_press_key,
+    },
+    {
+        "name": "window",
+        "description": "Manage a window: move, resize, frame, maximize, restore, center, fullscreen, minimize, raise, or list. Identify it by app (substring or 'front') and optionally title/nth. By default the real pointer visibly performs the gesture and the window is raised; raw=true applies instantly without pointer movement, pointer=false animates without raising.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "move", "resize", "frame", "maximize", "restore", "center", "fullscreen", "minimize", "raise"]},
+                "app": {"type": "string", "description": "App name substring, or 'front' (default)."},
+                "title": {"type": "string", "description": "Optional window title substring."},
+                "nth": {"type": "integer", "minimum": 0, "description": "Which matching window (default 0)."},
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "w": {"type": "number"}, "h": {"type": "number"},
+                "anchor": {"type": "string", "enum": ["topleft", "center"], "description": "Resize anchor (default topleft)."},
+                "state": {"type": "string", "enum": ["on", "off", "toggle"], "description": "Fullscreen state (default toggle)."},
+                "speed": {"type": "number", "minimum": 0.15, "maximum": 4, "description": "Animation speed multiplier."},
+                "raw": {"type": "boolean", "description": "Apply instantly with no visible pointer gesture."},
+                "pointer": {"type": "boolean", "description": "Show the pointer gesture (default true)."},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+        "handler": t_window,
+    },
+    {
+        "name": "open_app",
+        "description": "Launch or bring an app forward, or open a URL/file/document. Examples: {app:'Google Chrome', target:'https://example.com'}, {app:'Finder'}, {app:'Notes'}, {target:'~/Desktop/report.pdf'}. For web pages, Google Chrome is the usual browser.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Application name, e.g. Google Chrome, Safari, Finder, Notes, TextEdit."},
+                "target": {"type": "string", "description": "Optional URL or file path to open."},
+            },
+            "additionalProperties": False,
+        },
+        "handler": t_open_app,
+    },
+    {
+        "name": "focus_app",
+        "description": "Bring an already-running app and one of its windows to the front without opening a new document. Use open_app if the app may not be running.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"app": {"type": "string"}},
+            "required": ["app"],
+            "additionalProperties": False,
+        },
+        "handler": t_focus_app,
+    },
+    {
+        "name": "inspect_at",
+        "description": "Inspect the accessibility element under a point: role, title, description, value, whether it is editable/enabled. Useful to verify a text field or understand an unlabeled control. Does not click.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "include_attrs": {"type": "boolean", "description": "Include the raw AX attribute name list."},
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+        "handler": t_inspect_at,
+    },
+    {
+        "name": "wait",
+        "description": "Wait briefly for UI animation, page loads, menus or app launches. Prefer short waits (0.3-2s) followed by a screenshot/get_ocr verification. Maximum 10 seconds per call.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"seconds": {"type": "number", "minimum": 0, "maximum": 10, "description": "Seconds to wait."}},
+            "required": ["seconds"],
+            "additionalProperties": False,
+        },
+        "handler": t_wait,
+    },
+]
+
+TOOLS_BY_NAME = {t["name"]: t for t in TOOLS}
+
+
+# ---------------------------------------------------------------------------
+# Approval gate + action log
+# ---------------------------------------------------------------------------
+#
+# Every call goes through run_tool(). Inside the Ghost web server process,
+# server.py sets BACKEND to its in-process ActionCenter/routines. In the
+# OpenCode-spawned MCP process, the gate is reached over loopback HTTP.
+
+BACKEND = None
+SERVER_URL = "http://127.0.0.1:%s" % os.environ.get("GHOST_AGENT_PORT", "8765")
+GATE_TIMEOUT = 180
+
+
+class HttpBackend:
+    def _post(self, path, body, timeout):
+        req = urllib.request.Request(SERVER_URL + path, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read().decode("utf-8"))
+            except Exception:
+                raise ToolError("Ghost server error %s" % e.code)
+        except (urllib.error.URLError, OSError) as e:
+            raise ConnectionError(str(e))
+
+    def begin(self, tool, args, source):
+        return self._post("/api/actions/begin", {"tool": tool, "args": args, "source": source}, GATE_TIMEOUT)
+
+    def end(self, action_id, ok, error=None, result=None, timing=None):
+        self._post("/api/actions/end", {"id": action_id, "ok": ok, "error": error, "result": result,
+                                        "timing": timing}, 30)
+
+    def list_routines(self):
+        res = self._post("/api/routines/list", {}, 15)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "could not list routines")
+        return res["routines"]
+
+    def schedule(self, routine):
+        res = self._post("/api/routines/schedule", {"routine": routine}, 20)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "could not schedule routine")
+        return res
+
+    def stop_schedule(self, ref):
+        res = self._post("/api/routines/stop-schedule", {"ref": ref}, 20)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "no active schedule named %r" % ref)
+        return res
+
+    def memory(self, op, **body):
+        res = self._post("/api/memory/" + op, body, 20)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "memory %s failed" % op)
+        return res
+
+    def run_routine(self, ref, params, source, wait):
+        res = self._post("/api/routines/run", {"ref": ref, "params": params, "source": source,
+                                               "wait": wait}, wait + 30)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "routine failed to start")
+        return res["run"]
+
+
+def backend():
+    return BACKEND or HttpBackend()
+
+
+def _result_text(result):
+    if isinstance(result, list):
+        return " ".join(c.get("text", "") for c in result if isinstance(c, dict) and c.get("type") == "text")[:300]
+    try:
+        return json.dumps(result, ensure_ascii=False)[:300]
+    except Exception:
+        return str(result)[:300]
+
+
+def _stopped_error():
+    st = safety_state(timeout=1.5)
+    if st and st.get("stopped"):
+        return InputHalted({"stopped": True, "reason": st.get("reason"),
+                            "error": "Max is stopped (%s). Desktop actions are blocked until the user resumes Max. "
+                                     "Do not retry; wait for the user's next instruction." % st.get("reason")})
+    return None
+
+
+def run_tool(name, args, source="agent"):
+    """Run one tool through the approval gate. Raises ToolError when blocked."""
+    tool = TOOLS_BY_NAME.get(name)
+    if not tool:
+        raise ToolError("unknown tool: " + name)
+    args = args or {}
+    be = backend()
+    try:
+        rec = be.begin(name, args, source)
+    except ConnectionError:
+        # Ghost web UI not running: nobody can approve. Allow only calls the
+        # gate would never stop; refuse anything that changes the desktop.
+        import action_center
+        level, reasons = action_center.assess(name, args, {})
+        if level == "safe":
+            return tool["handler"](args)
+        raise ToolError("Ghost approval server is not running at %s; start Ghost to allow desktop actions." % SERVER_URL)
+    if not rec.get("allowed"):
+        if rec.get("decision") == "stopped":
+            raise InputHalted({"stopped": True, "reason": "stopped", "error": rec.get("error")})
+        raise ToolError(rec.get("error") or "Action was not approved.")
+    if not rec.get("mutating"):
+        return tool["handler"](args)
+    halted = _stopped_error()
+    if halted:
+        try:
+            be.end(rec["id"], False, error=str(halted))
+        except Exception:
+            pass
+        raise halted
+    # Approval happened above (possibly a long wait); only the action itself holds the input lock,
+    # so voice tasks, OpenCode, routines and MAX never drive the mouse/keyboard at the same time.
+    import desktop_lock
+    timing = {}
+    try:
+        t_wait = time.time()
+        with desktop_lock.LOCK.hold(owner="%s:%s" % (source, name)):
+            timing["exec_start"] = time.time()
+            timing["lock_wait_ms"] = int((timing["exec_start"] - t_wait) * 1000)
+            try:
+                result = tool["handler"](args)
+            finally:
+                timing["exec_end"] = time.time()
+    except Exception as e:
+        try:
+            be.end(rec["id"], False, error=str(e), timing=timing)
+        except Exception:
+            pass
+        raise
+    try:
+        be.end(rec["id"], True, result=_result_text(result), timing=timing)
+    except Exception:
+        pass
+    return result
+
+
+def t_list_routines(args):
+    items = backend().list_routines()
+    return {"ok": True, "routines": [{
+        "name": r.get("name"), "description": r.get("description", ""),
+        "params": [{"name": p["name"], "default": p.get("default")} for p in r.get("params") or []],
+        "steps": len(r.get("steps") or []), "schedule": r.get("schedule"),
+    } for r in items]}
+
+
+def t_run_routine(args):
+    ref = str_arg(args, "name", "").strip()
+    if not ref:
+        raise ToolError("name is required")
+    params = args.get("params") or {}
+    if not isinstance(params, dict):
+        raise ToolError("params must be an object")
+    wait = int_arg(args, "wait_seconds", 240, 5, 540)
+    run = backend().run_routine(ref, params, "agent", wait)
+    if run.get("status") == "error":
+        raise ToolError("routine %s failed: %s" % (run.get("name"), run.get("error")))
+    return {"ok": run.get("status") == "ok", "status": run.get("status"), "name": run.get("name"),
+            "steps_done": run.get("step"), "steps_total": run.get("total"), "run_id": run.get("id")}
+
+
+ROUTINE_TOOLS = [
+    {
+        "name": "list_routines",
+        "description": "List the user's saved Ghost routines (recorded, repeatable desktop tasks) with their parameters.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "handler": t_list_routines,
+    },
+    {
+        "name": "run_routine",
+        "description": "Run a saved routine by name. Prefer this over repeating steps manually when a routine matches the request. Each step is still approval-gated and OCR-verified.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Routine name (from list_routines)."},
+                "params": {"type": "object", "description": "Values for the routine's {param} placeholders.",
+                           "additionalProperties": {"type": "string"}},
+                "wait_seconds": {"type": "integer", "minimum": 5, "maximum": 540,
+                                 "description": "How long to wait for completion (default 240)."},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+        "handler": t_run_routine,
+    },
+]
+TOOLS.extend(ROUTINE_TOOLS)
+TOOLS_BY_NAME.update({t["name"]: t for t in ROUTINE_TOOLS})
+
+
+# ---------------------------------------------------------------------------
+# Quitting apps and scheduled loops
+# ---------------------------------------------------------------------------
+
+def _app_name(app):
+    app = str(app or "").strip()
+    if not app or any(c in app for c in '"\\\n'):
+        raise ToolError("give a plain app name, e.g. Visual Studio Code")
+    return app
+
+
+def app_running(app):
+    p = subprocess.run(["/usr/bin/osascript", "-e", 'application "%s" is running' % app],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    return p.stdout.decode().strip() == "true"
+
+
+def t_quit_app(args):
+    app = _app_name(str_arg(args, "app", ""))
+    if not app_running(app):
+        return {"ok": True, "app": app, "was_running": False}
+    p = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "%s" to quit' % app],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if p.returncode != 0:
+        raise ToolError("could not quit %s: %s" % (app, p.stderr.decode("utf-8", "replace").strip()[:200]))
+    deadline = time.time() + num(args, "timeout", 8, 1, 30)
+    while time.time() < deadline:
+        if not app_running(app):
+            return {"ok": True, "app": app, "quit": True}
+        time.sleep(0.4)
+    raise ToolError("%s is still running (it may be asking to save changes)" % app)
+
+
+def t_schedule_routine(args):
+    name = str_arg(args, "name", "").strip()
+    steps = args.get("steps")
+    if not name or not isinstance(steps, list) or not steps:
+        raise ToolError("name and at least one step are required")
+    if args.get("every_minutes"):
+        sched = {"type": "interval", "minutes": num(args, "every_minutes", None, 1, 1440)}
+    elif args.get("daily_time"):
+        sched = {"type": "daily", "time": str_arg(args, "daily_time", "")}
+    else:
+        raise ToolError("give every_minutes or daily_time")
+    for key in ("for_minutes", "start_in_minutes"):
+        if args.get(key) is not None:
+            sched[key] = num(args, key, None, 0, 10080)
+    if args.get("max_runs") is not None:
+        sched["max_runs"] = int_arg(args, "max_runs", 1, 1, 10000)
+    routine = {"name": name, "description": str_arg(args, "description", ""), "steps": steps,
+               "schedule": sched, "trusted": True}
+    res = backend().schedule(routine)
+    return {"ok": True, "name": res["routine"]["name"], "schedule": res.get("description"),
+            "steps": len(steps), "note": "Runs without asking again; stop it with stop_schedule or in Activity > Routines."}
+
+
+def t_stop_schedule(args):
+    res = backend().stop_schedule(str_arg(args, "name", "").strip())
+    return {"ok": True, "stopped": res.get("name")}
+
+
+STEP_SCHEMA = {"type": "object", "properties": {
+    "tool": {"type": "string", "description": "A Ghost tool name, e.g. open_app, wait, quit_app, click_text, type_text, press_key."},
+    "args": {"type": "object", "description": "Arguments for that tool."},
+    "expect": {"type": "string", "description": "Optional text that must appear on screen after the step."}},
+    "required": ["tool"]}
+
+SCHEDULE_TOOLS = [
+    {
+        "name": "quit_app",
+        "description": "Quit a Mac app by name (like Cmd+Q) and confirm it closed. Fails if the app asks to save.",
+        "inputSchema": {"type": "object", "properties": {
+            "app": {"type": "string", "description": "Exact app name, e.g. Visual Studio Code."},
+            "timeout": {"type": "number", "minimum": 1, "maximum": 30}},
+            "required": ["app"], "additionalProperties": False},
+        "handler": t_quit_app,
+    },
+    {
+        "name": "schedule_routine",
+        "description": (
+            "Create a timed, repeating desktop task. Example: 'every 2 minutes open VS Code, wait 5 seconds, close it, "
+            "for 1 hour' -> steps [open_app {app: Visual Studio Code}, wait {seconds: 5}, quit_app {app: Visual Studio Code}], "
+            "every_minutes 2, for_minutes 60. The first run starts now unless start_in_minutes is given. The user approves "
+            "the whole loop once; it then runs on its own until it ends or stop_schedule is called."),
+        "inputSchema": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "Short unique name, e.g. vscode-blink."},
+            "description": {"type": "string"},
+            "steps": {"type": "array", "items": STEP_SCHEMA, "minItems": 1},
+            "every_minutes": {"type": "number", "minimum": 1, "maximum": 1440},
+            "daily_time": {"type": "string", "description": "HH:MM, instead of every_minutes."},
+            "for_minutes": {"type": "number", "minimum": 1, "maximum": 10080, "description": "Stop after this long."},
+            "max_runs": {"type": "integer", "minimum": 1},
+            "start_in_minutes": {"type": "number", "minimum": 0}},
+            "required": ["name", "steps"], "additionalProperties": False},
+        "handler": t_schedule_routine,
+    },
+    {
+        "name": "stop_schedule",
+        "description": "Stop a scheduled routine by name (it stays saved; only the timer ends).",
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}},
+                        "required": ["name"], "additionalProperties": False},
+        "handler": t_stop_schedule,
+    },
+]
+TOOLS.extend(SCHEDULE_TOOLS)
+TOOLS_BY_NAME.update({t["name"]: t for t in SCHEDULE_TOOLS})
+
+
+# ---------------------------------------------------------------------------
+# Memory
+# ---------------------------------------------------------------------------
+
+def memory_call(op, **body):
+    try:
+        return backend().memory(op, **body)
+    except ConnectionError:
+        raise ToolError("Ghost server is not running, so memory is unavailable.")
+
+
+def t_remember(args):
+    text = str_arg(args, "text", "").strip()
+    tags = args.get("tags") or []
+    if not isinstance(tags, list):
+        tags = [str(tags)]
+    res = memory_call("remember", text=text, tags=tags)
+    fact = res["fact"]
+    return {"ok": True, "id": fact["id"], "saved": fact["text"], "duplicate": bool(fact.get("duplicate"))}
+
+
+def t_recall(args):
+    res = memory_call("recall", query=str_arg(args, "query", ""), limit=int_arg(args, "limit", 10, 1, 50))
+    return {"ok": True, "facts": [{"id": f["id"], "text": f["text"], "tags": f.get("tags", [])} for f in res["facts"]],
+            "conversation_matches": res.get("turns", [])}
+
+
+def t_forget(args):
+    fid = str_arg(args, "id", "").strip()
+    if not fid:
+        raise ToolError("id is required (from recall)")
+    res = memory_call("forget", id=fid)
+    return {"ok": bool(res.get("removed")), "removed": bool(res.get("removed"))}
+
+
+def t_recent_conversation(args):
+    res = memory_call("recent", limit=int_arg(args, "limit", 20, 1, 100),
+                      channel=str_arg(args, "channel", "") or None)
+    return {"ok": True, "turns": res["lines"]}
+
+
+MEMORY_TOOLS = [
+    {
+        "name": "remember",
+        "description": ("Save a durable fact or preference to Ghost's long-term memory (kept across sessions, "
+                        "shared by chat and voice). Use when the user says 'remember…' or states a lasting "
+                        "preference, name, account, routine detail. Never store passwords, keys or codes."),
+        "inputSchema": {"type": "object", "properties": {
+            "text": {"type": "string", "description": "One self-contained fact, e.g. 'User prefers Safari for banking'."},
+            "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional short tags."}},
+            "required": ["text"], "additionalProperties": False},
+        "handler": t_remember,
+    },
+    {
+        "name": "recall",
+        "description": ("Search Ghost's long-term memory (and recent conversation) for facts relevant to the "
+                        "current request. Empty query returns the most recent memories."),
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "Words to look for."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+            "additionalProperties": False},
+        "handler": t_recall,
+    },
+    {
+        "name": "forget",
+        "description": "Delete one long-term memory by id (ids come from recall). Use when the user asks to forget something.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                        "required": ["id"], "additionalProperties": False},
+        "handler": t_forget,
+    },
+    {
+        "name": "recent_conversation",
+        "description": ("Short-term memory: the latest turns of all Ghost conversations (typed chat and Gemini "
+                        "voice), oldest first. Use to pick up what the user was just doing in the other channel."),
+        "inputSchema": {"type": "object", "properties": {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "channel": {"type": "string", "enum": ["chat", "gemini-live"], "description": "Only this channel."}},
+            "additionalProperties": False},
+        "handler": t_recent_conversation,
+    },
+]
+TOOLS.extend(MEMORY_TOOLS)
+TOOLS_BY_NAME.update({t["name"]: t for t in MEMORY_TOOLS})
+
+
+# ---------------------------------------------------------------------------
+# Chrome extensions
+# ---------------------------------------------------------------------------
+
+CHROME_APP = "Google Chrome"
+EXT_ID_RE = re.compile(r"(?<![a-z])([a-p]{32})(?![a-z])")
+STORE_URL = "https://chromewebstore.google.com/detail/%s"
+
+
+def ocr_items(min_conf=0.30):
+    res = need_ok(daemon({"cmd": "ocr"}, timeout=120), "OCR failed")
+    out = []
+    for it in res.get("items") or []:
+        text = (it.get("text") or "").strip()
+        try:
+            conf = float(it.get("conf", 0) or 0)
+        except (TypeError, ValueError):
+            conf = 0.0
+        if text and conf >= min_conf:
+            out.append(dict(it, text=text))
+    return out
+
+
+def find_text(items, phrases, exact=False):
+    """First phrase (in priority order) found on screen: exact match, then substring."""
+    for phrase in phrases:
+        p = phrase.lower()
+        for it in items:
+            if it["text"].lower() == p:
+                return phrase, it
+        if not exact:
+            for it in items:
+                if p in it["text"].lower():
+                    return phrase, it
+    return None, None
+
+
+def wait_for_text(phrases, timeout=15.0, exact=False, interval=0.7):
+    deadline = time.time() + timeout
+    while True:
+        items = ocr_items()
+        phrase, hit = find_text(items, phrases, exact)
+        if hit or time.time() >= deadline:
+            return phrase, hit, items
+        time.sleep(interval)
+
+
+def click_at(x, y):
+    need_ok(daemon({"cmd": "click", "at": [x, y], "human": True}, timeout=60), "click failed")
+
+
+def click_item(it):
+    click_at(it.get("cx", 0), it.get("cy", 0))
+
+
+def screen_snippet(items, limit=25):
+    return " | ".join(it["text"] for it in items[:limit])
+
+
+def open_in_chrome(url):
+    p = subprocess.run([OPEN, "-a", CHROME_APP, url], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    if p.returncode != 0:
+        raise ToolError("could not open Chrome: " + (p.stderr or p.stdout).decode("utf-8", "replace").strip())
+    time.sleep(1.5)
+
+
+def chrome_go(url):
+    """Navigate the front Chrome tab via the address bar (works for chrome:// pages)."""
+    p = subprocess.run([OPEN, "-a", CHROME_APP], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if p.returncode != 0:
+        raise ToolError("could not open Chrome")
+    time.sleep(1.0)
+    need_ok(daemon({"cmd": "key", "keys": "cmd+t"}, timeout=30), "new tab failed")
+    time.sleep(0.4)
+    need_ok(daemon({"cmd": "type", "text": url, "human": False}, timeout=60), "typing URL failed")
+    need_ok(daemon({"cmd": "key", "keys": "enter"}, timeout=30), "enter failed")
+    time.sleep(1.5)
+
+
+def extension_id(source):
+    m = EXT_ID_RE.search(source or "")
+    return m.group(1) if m else None
+
+
+def install_from_store(ext_id):
+    open_in_chrome(STORE_URL % ext_id)
+    states = ["Remove from Chrome", "Add to Chrome", "Blocked by admin", "Blocked by your", "Item not found",
+              "not available", "This item is not available"]
+    state, hit, items = wait_for_text(states, timeout=25)
+    if state == "Remove from Chrome":
+        return {"ok": True, "status": "already_installed", "id": ext_id}
+    if state != "Add to Chrome":
+        raise ToolError("Chrome Web Store page for %s did not offer 'Add to Chrome' (%s). Screen: %s"
+                        % (ext_id, state or "timed out", screen_snippet(items)))
+    click_item(hit)
+    state, hit, items = wait_for_text(["Add extension", "Add app"], timeout=12, exact=True)
+    if not hit:
+        raise ToolError("Chrome's 'Add extension' confirmation did not appear. Screen: %s" % screen_snippet(items))
+    click_item(hit)
+    state, hit, items = wait_for_text(["Remove from Chrome", "has been added", "added to Chrome"], timeout=25)
+    if not hit:
+        raise ToolError("Could not confirm the install finished. Screen: %s" % screen_snippet(items))
+    return {"ok": True, "status": "installed", "id": ext_id, "store_url": STORE_URL % ext_id,
+            "note": "Installed from the Chrome Web Store. Pin it from the puzzle-piece Extensions menu if needed."}
+
+
+def manifest_name(folder):
+    try:
+        with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ToolError("could not read manifest.json: %s" % e)
+    if not isinstance(data, dict) or "manifest_version" not in data:
+        raise ToolError("manifest.json is not an extension manifest (no manifest_version)")
+    name = str(data.get("name") or "")
+    return "" if name.startswith("__MSG_") else name
+
+
+def install_unpacked(folder):
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if not os.path.isfile(os.path.join(folder, "manifest.json")):
+        raise ToolError("%s has no manifest.json; point to the folder that contains it" % folder)
+    name = manifest_name(folder)
+    chrome_go("chrome://extensions")
+    _, load, items = wait_for_text(["Load unpacked"], timeout=5, exact=True)
+    if not load:
+        _, dev, items = wait_for_text(["Developer mode"], timeout=10, exact=True)
+        if not dev:
+            raise ToolError("chrome://extensions did not show 'Developer mode'. Screen: %s" % screen_snippet(items))
+        # The toggle sits just right of its label.
+        click_at(dev.get("cx", 0) + dev.get("w", 0) / 2 + 26, dev.get("cy", 0))
+        _, load, items = wait_for_text(["Load unpacked"], timeout=6, exact=True)
+        if not load:
+            raise ToolError("could not turn on Developer mode. Screen: %s" % screen_snippet(items))
+    click_item(load)
+    _, dlg, items = wait_for_text(["Select", "Cancel"], timeout=10, exact=True)
+    if not dlg:
+        raise ToolError("the folder picker did not open. Screen: %s" % screen_snippet(items))
+    need_ok(daemon({"cmd": "key", "keys": "cmd+shift+g"}, timeout=30), "Go to Folder failed")
+    time.sleep(0.8)
+    need_ok(daemon({"cmd": "type", "text": folder, "human": False}, timeout=60), "typing path failed")
+    time.sleep(0.5)
+    need_ok(daemon({"cmd": "key", "keys": "enter"}, timeout=30), "enter failed")
+    time.sleep(1.0)
+    need_ok(daemon({"cmd": "key", "keys": "enter"}, timeout=30), "select failed")
+    time.sleep(2.0)
+    _, err, items = wait_for_text(["Failed to load extension", "Manifest file is missing"], timeout=2)
+    if err:
+        raise ToolError("Chrome could not load the extension: %s" % screen_snippet(items, 12))
+    if name:
+        _, seen, items = wait_for_text([name], timeout=6)
+        if not seen:
+            raise ToolError("Loaded, but '%s' is not visible on chrome://extensions. Screen: %s"
+                            % (name, screen_snippet(items)))
+    return {"ok": True, "status": "loaded_unpacked", "path": folder, "name": name or None,
+            "note": "Loaded as an unpacked (developer) extension. Chrome may show a developer-mode warning."}
+
+
+def t_install_chrome_extension(args):
+    source = str_arg(args, "source", "").strip()
+    if not source:
+        raise ToolError("source is required: a Chrome Web Store URL, a 32-letter extension ID, or a local folder")
+    looks_like_path = source.startswith(("/", "~", "./", "../")) or os.path.isdir(os.path.expanduser(source))
+    if bool_arg(args, "unpacked", False) or looks_like_path:
+        return install_unpacked(source)
+    ext_id = extension_id(source)
+    if not ext_id:
+        raise ToolError("No extension ID in %r. Find the extension first: open_app with target "
+                        "https://chromewebstore.google.com/search/<words>, open the right result, then pass its URL."
+                        % source)
+    return install_from_store(ext_id)
+
+
+CHROME_TOOLS = [
+    {
+        "name": "install_chrome_extension",
+        "description": (
+            "Install a Google Chrome extension end to end and verify it. source = a Chrome Web Store URL or "
+            "32-letter extension ID (clicks 'Add to Chrome' and confirms 'Add extension'), or a local folder "
+            "containing manifest.json (loads it unpacked via chrome://extensions with Developer mode). "
+            "To find an extension by name, first open https://chromewebstore.google.com/search/<words> and pick "
+            "the right listing (check publisher, users and rating), then pass its URL. Always requires the user's approval."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Web Store URL, extension ID, or folder path."},
+                "unpacked": {"type": "boolean", "description": "Force loading source as an unpacked folder."},
+            },
+            "required": ["source"],
+            "additionalProperties": False,
+        },
+        "handler": t_install_chrome_extension,
+    },
+]
+TOOLS.extend(CHROME_TOOLS)
+TOOLS_BY_NAME.update({t["name"]: t for t in CHROME_TOOLS})
+
+
+# ---------------------------------------------------------------------------
+# MCP protocol
+# ---------------------------------------------------------------------------
+
+def send(msg):
+    data = json.dumps(msg, separators=(",", ":"), ensure_ascii=False)
+    sys.stdout.write(data + "\n")
+    sys.stdout.flush()
+
+
+def text_content(s):
+    return {"type": "text", "text": str(s)}
+
+
+def tool_success(result):
+    if isinstance(result, list):
+        return {"content": result, "isError": False}
+    return {"content": [text_content(json.dumps(result, separators=(",", ":"), ensure_ascii=False))], "isError": False}
+
+
+def tool_error(message):
+    return {"content": [text_content("ERROR: " + str(message))], "isError": True}
+
+
+def read_message(stream):
+    line = stream.readline()
+    if not line:
+        return None
+    if isinstance(line, bytes):
+        line = line.decode("utf-8", "replace")
+    if line.lower().startswith("content-length:"):
+        try:
+            length = int(line.split(":", 1)[1].strip())
+        except ValueError:
+            raise ValueError("bad Content-Length")
+        # consume the blank separator line
+        stream.readline()
+        payload = stream.read(length)
+        if isinstance(payload, bytes):
+            payload = payload.decode("utf-8")
+        return json.loads(payload)
+    line = line.strip()
+    if not line:
+        return read_message(stream)
+    return json.loads(line)
+
+
+def handle_request(req):
+    method = req.get("method", "")
+    rid = req.get("id")
+    params = req.get("params") or {}
+
+    if method == "initialize":
+        pv = params.get("protocolVersion") or "2025-06-18"
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": pv,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "ghost-pointer", "version": "1.0.0"},
+            "instructions": (
+                "Ghost Pointer controls a real Mac. Start with computer_status or a screenshot. "
+                "Use click_text for labeled controls, type_text only after focusing a field, and "
+                "verify every action with screenshot/get_ocr. Coordinates are logical points."
+            ),
+        }})
+        return
+    if method in ("notifications/initialized", "notifications/cancelled", "notifications/roots/list_changed"):
+        return
+    if method == "ping":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        return
+    if method == "tools/list":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "tools": [{"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"]}
+                      for t in TOOLS]
+        }})
+        return
+    if method == "tools/call":
+        name = params.get("name", "")
+        # Accept both the MCP tool name and an OpenCode-prefixed name.
+        for prefix in ("ghost-pointer_", "ghost_pointer_"):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        args = params.get("arguments") or {}
+        tool = TOOLS_BY_NAME.get(name)
+        if not tool:
+            send({"jsonrpc": "2.0", "id": rid, "result": tool_error("unknown tool: " + name)})
+            return
+        try:
+            log("call %s %s" % (name, json.dumps(args, ensure_ascii=False)[:600]))
+            result = run_tool(name, args, source="opencode")
+            send({"jsonrpc": "2.0", "id": rid, "result": tool_success(result)})
+        except ToolError as e:
+            log("tool error %s: %s" % (name, e))
+            send({"jsonrpc": "2.0", "id": rid, "result": tool_error(e)})
+        except Exception as e:
+            log("tool exception %s: %s\n%s" % (name, e, traceback.format_exc()))
+            send({"jsonrpc": "2.0", "id": rid, "result": tool_error("%s: %s" % (type(e).__name__, e))})
+        return
+    if method in ("resources/list", "resources/templates/list", "prompts/list"):
+        key = {"resources/list": "resources", "resources/templates/list": "resourceTemplates", "prompts/list": "prompts"}[method]
+        send({"jsonrpc": "2.0", "id": rid, "result": {key: []}})
+        return
+    if method == "logging/setLevel":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        return
+    if rid is not None:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found: " + method}})
+
+
+def main():
+    log("mcp_ghost started pid=%d" % os.getpid())
+    stdin = sys.stdin.buffer
+    while True:
+        try:
+            msg = read_message(stdin)
+        except Exception as e:
+            log("read error: %s" % e)
+            break
+        if msg is None:
+            break
+        try:
+            if isinstance(msg, list):
+                for m in msg:
+                    handle_request(m)
+            else:
+                handle_request(msg)
+        except Exception as e:
+            log("request error: %s\n%s" % (e, traceback.format_exc()))
+            rid = msg.get("id") if isinstance(msg, dict) else None
+            if rid is not None:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": str(e)}})
+    log("mcp_ghost exit")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.maxos.gateway</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string><string>-c</string>
+    <string>set -a; [ -f __MAXHOME__/maxos.env ] &amp;&amp; . __MAXHOME__/maxos.env; set +a; exec __VENV__/bin/python -m maxos</string>
+  </array>
+  <key>WorkingDirectory</key><string>__APP__</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>__MAXHOME__/logs/gateway.log</string>
+  <key>StandardErrorPath</key><string>__MAXHOME__/logs/gateway.err</string>
+</dict>
+</plist>

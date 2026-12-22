@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0c0d12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Max">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>Max — Quick prompt</title>
+  <link rel="stylesheet" href="/meter.css">
+  <link rel="stylesheet" href="/activity.css">
+  <style>
+    *{box-sizing:border-box}
+    html{-webkit-text-size-adjust:100%}
+    body{color-scheme:dark;background:#0c0d12;color:#f2f1fa;margin:0;min-height:100dvh;display:grid;place-items:center;font:14px/1.45 system-ui,-apple-system,sans-serif;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+    main{width:min(520px,calc(100vw - 20px));padding:14px;background:#171820;border:1px solid #30313c;border-radius:21px;box-shadow:0 15px 42px #0004;display:flex;flex-direction:column;min-width:0}
+    svg{height:18px;width:18px;flex:none}
+    button{cursor:pointer;border:0;border-radius:10px;background:#2a2b37;color:inherit;padding:9px;font:inherit;display:flex;align-items:center;justify-content:center;min-height:34px;white-space:nowrap;touch-action:manipulation}
+    button:disabled{opacity:.45;cursor:default}
+    button:hover:enabled{filter:brightness(1.2)}
+    #reply:empty,.hidden{display:none!important}
+
+    /* Top app bar: brand + live status as subtitle, settings on the right. */
+    .topbar{display:flex;align-items:center;gap:10px;padding:0 3px 12px;min-width:0}
+    .brand{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
+    .brand>svg{color:#c4b5fd;width:28px;height:28px}
+    .titles{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+    .titles strong{font-size:17px;letter-spacing:-.4px}
+    #liveStatus{font-size:12px;color:#a9adbf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .top-actions{display:flex;align-items:center;gap:6px;flex:none}
+    .icon{width:38px;height:38px;min-height:0;padding:0;border-radius:12px;background:#22232d;text-decoration:none;color:#c9cad8;display:flex;align-items:center;justify-content:center}
+    .icon svg{width:19px;height:19px}
+    a.icon:hover{filter:brightness(1.2)}
+    .gx-key-btn[data-configured=false]{color:#fbbf24}
+    .gx-key-btn[data-configured=true]{color:#88f0d8}
+
+    /* Conversation */
+    #reply{max-height:min(34dvh,200px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 4px 12px}
+    #reply.error{color:#ffb3be}
+
+    /* Composer */
+    form{display:flex;align-items:flex-end;gap:8px;background:#0e0f16;padding:6px 6px 6px 14px;border-radius:22px;border:1px solid #373845}
+    form:focus-within{border-color:#a798e6}
+    textarea{font:inherit;font-size:16px;line-height:21px;flex:1;min-width:0;field-sizing:content;max-height:115px;resize:none;border:0;background:none;outline:none;color:inherit;padding:8px 0;align-self:center}
+    form button{width:38px;height:38px;min-height:0;padding:0;border-radius:50%}
+    #send{background:#c0b2ff;color:#18112e}
+    #micButton.recording{background:#582936;color:#ffb9c4}
+
+    /* Model picker + desktop link under the composer */
+    .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 3px 0;font-size:12px;color:#a9adbf}
+    .gx-model-select{min-width:0;max-width:70%;background:#0e0f16;color:#c9cad8;border:1px solid #373845;border-radius:999px;padding:4px 10px;font:inherit;font-size:12px}
+    .meta a{color:#c5bbf3;white-space:nowrap;text-decoration:none}.meta a:hover{text-decoration:underline}
+
+    /* Bottom toolbar: evenly spaced icon + label tabs, active state shown as a pill behind the icon. */
+    .dock{display:flex;align-items:stretch;gap:2px;margin-top:10px;padding-top:8px;border-top:1px solid #26272f}
+    .dock .tab{flex:1 1 0;min-width:0;flex-direction:column;gap:4px;padding:2px 0 4px;min-height:52px;border-radius:12px;background:none;color:#9aa0b4;font-size:10.5px;line-height:1.1;font-weight:500}
+    .dock .tab[aria-pressed]{background:none}
+    .dock .tab svg{width:22px;height:22px;padding:4px 10px;box-sizing:content-box;border-radius:999px;transition:background-color .15s,color .15s}
+    .dock .tab .lbl,.dock #speaker::after{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+    .dock #speaker::after{content:"Muted"}
+    .dock #speaker[aria-pressed=true]::after{content:"Sound"}
+    .dock .tab[aria-pressed=true]{color:#88f0d8}
+    .dock .tab[aria-pressed=true] svg{background:#17463e}
+    .dock #liveEnd{color:#ffb9c4}
+    .dock #liveEnd svg{background:#582936}
+    .dock .gx-open-btn[data-gx-mode=paused]{color:#ffb3c0}
+    .dock .sep{flex:0 0 1px;margin:8px 2px 14px;background:#30313c}
+    .dock .tab:active:enabled svg{background:#ffffff14}
+    .dock .tab[aria-pressed=true]:active:enabled svg{background:#1d5a4f}
+
+    /* Phones: full-screen native app. Top bar, scrolling conversation, composer and tab bar pinned to the
+       bottom, safe areas respected, the emergency Stop sits in the top bar (icon only, via [data-gx-estop-slot]). */
+    @media (max-width: 600px), (pointer: coarse) and (max-height: 500px){
+      body{display:block;background:#171820}
+      main{width:100%;height:100dvh;border:0;border-radius:0;box-shadow:none;
+        padding:env(safe-area-inset-top) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 2px) calc(env(safe-area-inset-left) + 12px)}
+      .topbar{min-height:60px;padding:10px 12px;margin:0 -12px 8px;border-bottom:1px solid #26272f;background:#171820}
+      #reply{flex:1;min-height:0;max-height:none;font-size:15px;margin:0 2px 10px;overscroll-behavior:contain}
+      #reply:empty{display:block!important}
+      .dock{margin:8px -12px 0;padding:6px 6px 0}
+      .gx-approvals{bottom:calc(env(safe-area-inset-bottom) + 76px)}
+    }
+    /* Keyboard up: give the conversation the room, like a native chat. */
+    @media (pointer: coarse){
+      main:has(textarea:focus) .dock,main:has(textarea:focus) .meta{display:none}
+    }
+    html.native body{background:#171820;display:block;min-height:0}
+    html.native main{width:100%;max-width:none;border:none;border-radius:0;box-shadow:none}
+    html.native #reply{max-height:145px}
+  #orbButton{display:none;width:80px;height:80px;padding:0;border:0;border-radius:50%;background:radial-gradient(circle at 32% 25%,#dafa9a 0%,#aadd4d 18%,#78b51c 48%,#4b8313 75%,#203e08 100%);box-shadow:0 0 28px #70b42b55,inset -8px -12px 20px #17390888;cursor:pointer}
+  #orbButton:focus-visible{outline:3px solid #fff;outline-offset:5px}
+  body.orb-mode main{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:18px;min-height:240px}
+  body.orb-mode .topbar,body.orb-mode form,body.orb-mode .meta,body.orb-mode .dock,body.orb-mode #micMeter{display:none!important}
+  body.orb-mode #orbButton{display:block;flex:none} body.orb-mode #reply{max-width:42ch;text-align:center;white-space:pre-wrap} body.orb-mode #reply:empty{display:none!important}
+  body.orb-mode #reply{min-width:0;text-align:left;line-height:1.4;max-height:2.8em;overflow-y:auto;overflow-wrap:anywhere}
+  body.orb-mode .karaoke-current{color:#c3f48a;font-weight:600}
+  body.orb-mode main { background: transparent; border: 0; box-shadow: none;}
+  @keyframes orb-breathe { 0%, 100% { transform: scale(1); filter: brightness(1); } 50% { transform: scale(1.1); filter: brightness(1.16); } }
+  body.orb-mode #orbButton { animation: orb-breathe 3s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { body.orb-mode #orbButton { animation: none; } }
+  </style>
+</head>
+<body>
+<main>
+  <header class="topbar">
+    <div class="estop-slot" data-gx-estop-slot></div>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 21V11a9 9 0 1 1 18 0v10l-4-3-5 4-5-4z"/><g fill="#171820"><circle cx="9" cy="11" r="1.6"/><circle cx="15" cy="11" r="1.6"/></g></svg>
+      <div class="titles"><strong>Max</strong><span id="liveStatus" aria-live="polite">Gemini · Record to draft</span></div>
+    </div>
+    <div class="top-actions">
+      <button type="button" class="icon gx-key-btn" data-gx-key aria-label="Gemini API key" title="Gemini API key"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4"/><path d="M10.5 12.5 20 3m-3 3 2.5 2.5M15 8l2 2"/></svg></button>
+    </div>
+  <button id="orbFocus" class="hidden" type="button">Orb view</button>
+  </header>
+  <button id="orbButton" type="button" aria-label="Show Max controls" title="Show Max controls"></button>
+  <div id="reply" role="status"></div>
+  <div id="micMeter" hidden><span>Mic on</span><canvas width="672" height="60" aria-label="Microphone level"></canvas><time>0:00</time></div>
+  <form>
+    <textarea id="input" rows="1" placeholder="Ask Max…" aria-label="Prompt" autofocus></textarea>
+    <button id="micButton" type="button" title="Record a prompt" aria-label="Record a prompt">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+    </button>
+    <button id="send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+  </form>
+  <div class="meta"><select data-gx-live-model class="gx-model-select" aria-label="Gemini Live model"></select><a href="/operator.html">Full view ↗</a></div>
+  <nav class="dock" aria-label="Controls">
+    <button id="mode" type="button" class="tab" aria-pressed="false" title="Toggle real-time conversation" aria-label="Live conversation">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span class="lbl">Live off</span>
+    </button>
+    <button id="speaker" type="button" class="tab" aria-label="Unmute Max"></button>
+    <button id="liveEnd" type="button" class="tab hidden" aria-label="End live session">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="lbl">End</span>
+    </button>
+    <button type="button" class="tab gx-share-btn" data-gx-share aria-label="Share screen with Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13.5V8m-2.6 2.4L12 7.8l2.6 2.6"/></svg><span class="lbl" aria-hidden="true">Share</span></button>
+    <button type="button" class="tab gx-share-btn" data-gx-ocr aria-label="Send on-screen text (OCR) to Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h2M18 4h2a1 1 0 0 1 1 1v2M21 17v2a1 1 0 0 1-1 1h-2M6 20H4a1 1 0 0 1-1-1v-2"/><path d="M7.5 15.5 10 8.5l2.5 7M8.3 13.3h3.4M14.5 11.5h3M16 9.5v6"/></svg><span class="lbl" aria-hidden="true">Text</span></button>
+    <span class="sep" aria-hidden="true"></span>
+    <button type="button" class="tab gx-open-btn" data-gx-open="clipboard" aria-label="Clipboard" title="Clipboard center">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3.6c0-.3.3-.6.6-.6h4.8c.3 0 .6.3.6.6v.9M9 10h6M9 14h6M9 18h3"/></svg><span class="lbl">Clips</span>
+    </button>
+    <button type="button" class="tab gx-open-btn" data-gx-open="screen" aria-label="Screen" title="Watch the screen live">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span class="lbl">Screen</span>
+    </button>
+    <button type="button" class="tab gx-open-btn" data-gx-open="activity" data-gx-mode aria-label="Activity" title="Approvals, action log, routines, memory">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg><span class="lbl">Activity</span>
+    </button>
+  </nav>
+</main>
+<script src="/meter.js"></script>
+<script src="/live.js"></script>
+<script src="/orb.js"></script>
+<script src="/quick.js"></script>
+<script src="/activity.js"></script>
+<script src="/key.js"></script>
+<script src="/live-model.js"></script>
+</body>
+</html>
