@@ -149,17 +149,35 @@ class CatalogSetup:
   refresh_catalog()
   if not isinstance(ident,str) or ident not in CATALOG:raise AppConnectorError("Choose a connector from Max's catalog.")
   return "max-"+ident
+ def _saved_clients(self,ident,servers):
+  # Credentials stay server-side; reuse only within the Google Workspace family.
+  if not ident.startswith("google-") or CATALOG[ident][2]!="client":return []
+  result=[];seen=set()
+  for key,conf in servers.items():
+   if not key.startswith("max-google-") or key[4:] not in CATALOG or key=="max-"+ident:continue
+   if conf.get("url")!=CATALOG[key[4:]][1]:continue
+   oauth=conf.get("oauth") or {}
+   if not isinstance(oauth,dict):continue
+   cid=oauth.get("client_id");secret=oauth.get("client_secret")
+   if not isinstance(cid,str) or not cid or not isinstance(secret,str) or not secret:continue
+   fingerprint=(cid,secret)
+   if fingerprint in seen:continue
+   seen.add(fingerprint);result.append({"id":key[4:],"label":"Saved Google credentials ("+CATALOG[key[4:]][0]+")"})
+  return result
  def info(self,ident):
   name=self.validate(ident)
   with self.manager.lock:
-   conf=self.manager._servers(self.manager._read_config()).get(name)
+   servers=self.manager._servers(self.manager._read_config())
+   conf=servers.get(name)
    state=self.manager._server_status().get(name,"configured" if conf else "not_connected")
+   if not conf:state="not_connected"
+   saved_clients=self._saved_clients(ident,servers)
    scope=(conf.get("oauth") or {}).get("scope","") if conf and isinstance(conf.get("oauth"),dict) else ""
    access=next((k for k,label,s in options(ident) if scope==s),None) if conf else None
   with self.lock:
    a=self.attempts.get(ident);auth=a.public() if a else None
   # Status reflects the MCP server, not the result of a button click.
-  return {"ok":True,"id":ident,"status":state,"configured":bool(conf),"mode":CATALOG[ident][2],"access":access,"choices":[{"id":k,"label":label} for k,label,s in options(ident)],"redirect_uri":FIXED_REDIRECT,"auth":auth}
+  return {"ok":True,"id":ident,"status":state,"configured":bool(conf),"mode":CATALOG[ident][2],"access":access,"choices":[{"id":k,"label":label} for k,label,s in options(ident)],"redirect_uri":FIXED_REDIRECT,"auth":auth,"saved_clients":saved_clients}
  def action(self,body):
   if not isinstance(body,dict) or body.get("confirmed") is not True:raise AppConnectorError("Confirm the connector action.")
   ident=body.get("id");server=self.validate(ident);action=body.get("action")
@@ -167,7 +185,14 @@ class CatalogSetup:
    if self.manager._servers(self.manager._read_config()).get(server):raise AppConnectorError("Already configured. Disconnect or sign in using the existing setup.")
    access=body.get("access",options(ident)[0][0]);scope=scope_for(ident,access);payload={"id":ident,"scope":scope}
    if CATALOG[ident][2]=="client":
-    payload.update(clientID=body.get("clientID"),clientSecret=body.get("clientSecret"),redirectURI=FIXED_REDIRECT)
+    reuse=body.get("savedClient")
+    if reuse:
+     with self.manager.lock:
+      servers=self.manager._servers(self.manager._read_config())
+      if not any(x["id"]==reuse for x in self._saved_clients(ident,servers)):raise AppConnectorError("Choose a saved Google client.")
+      oauth=servers["max-"+reuse]["oauth"]
+      payload.update(clientID=oauth["client_id"],clientSecret=oauth["client_secret"],redirectURI=FIXED_REDIRECT)
+    else:payload.update(clientID=body.get("clientID"),clientSecret=body.get("clientSecret"),redirectURI=FIXED_REDIRECT)
    self.manager.add(payload)
   elif action in ("authorize","restart"):
    if not self.manager._servers(self.manager._read_config()).get(server):raise AppConnectorError("Configure the connector first.")
@@ -196,8 +221,8 @@ class CatalogSetup:
     a=self.attempts.pop(ident,None)
     if a:a.cancel()
    self.manager.existing_action(server,action)
-  elif action=="forget":
-   # Remove stored grant before reconfiguring or narrowing scope. User explicitly requested this.
+  elif action in ("forget","sign-out"):
+   # Signing out keeps OAuth app credentials; explicit forget also removes setup.
    with self.lock:
     a=self.attempts.pop(ident,None)
     if a:a.cancel()
@@ -205,7 +230,8 @@ class CatalogSetup:
    self.manager.existing_action(server,"disconnect")
    proc=subprocess.run([self.manager.opencode,"mcp","logout",server],cwd=self.manager.workspace,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=25)
    if proc.returncode:raise AppConnectorError("OpenCode could not remove the stored authorization.")
-   with self.manager.lock:
-    cfg=self.manager._read_config();servers=self.manager._servers(cfg);servers.pop(server,None);self.manager._save(cfg)
+   if action=="forget":
+    with self.manager.lock:
+     cfg=self.manager._read_config();servers=self.manager._servers(cfg);servers.pop(server,None);self.manager._save(cfg)
   else:raise AppConnectorError("Unknown connector action.")
   return self.info(ident)

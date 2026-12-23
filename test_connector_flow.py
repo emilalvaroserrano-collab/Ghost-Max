@@ -33,3 +33,30 @@ with tempfile.TemporaryDirectory() as td:
   time.sleep(.05)
  assert attempt.public()["state"]=="finished",attempt.public()
  print("PASS: known connector-only configuration; read scope; explicit confirmation; no secret in status; PTY auth link; rejected invalid state; accepted matching callback")
+
+# A forgotten connector can leave a stale disabled OpenCode entry. The UI
+# must not represent this as an installed-but-unconfigured connector, and
+# should allow reuse of a saved Workspace client without returning secrets.
+class SavedManager(Manager):
+ def _server_status(self):return {"max-google-drive":"disabled",**super()._server_status()}
+ def add(self,x):
+  self.calls.append(x)
+  from app_connectors import CATALOG
+  self.servers["max-"+x["id"]]={"url":CATALOG[x["id"]][1],"oauth":{"scope":x["scope"],"client_id":x.get("clientID"),"client_secret":x.get("clientSecret")}}
+ def existing_action(self,server,action):self.calls.append((server,action))
+ def _save(self,x):pass
+with tempfile.TemporaryDirectory() as td:
+ m=SavedManager(td); m.opencode="/usr/bin/true"; s=CatalogSetup(m)
+ s.action(dict(id="google-gmail",action="configure",confirmed=True,access="read",clientID="test-client",clientSecret="test-secret"))
+ d=s.info("google-drive");assert d["status"]=="not_connected" and not d["configured"]
+ assert d["saved_clients"]==[{"id":"google-gmail","label":"Saved Google credentials (Gmail)"}]
+ assert "test-secret" not in str(d) and "test-client" not in str(d)
+ assert not s.info("canva")["saved_clients"]
+ try:s.action(dict(id="canva",action="configure",confirmed=True,savedClient="google-gmail"));raise AssertionError("cross-provider reuse")
+ except AppConnectorError:pass
+ d=s.action(dict(id="google-drive",action="configure",confirmed=True,access="read",savedClient="google-gmail"))
+ assert d["configured"] and m.servers["max-google-drive"]["oauth"]["client_secret"]=="test-secret"
+ s.action(dict(id="google-drive",action="sign-out",confirmed=True));assert "max-google-drive" in m.servers
+ s.action(dict(id="google-drive",action="forget",confirmed=True));assert "max-google-drive" not in m.servers
+ assert s.info("google-drive")["status"]=="not_connected"
+ print("PASS: saved Google credential reuse, stale disabled recovery, cross-provider isolation, sign-out retains setup")

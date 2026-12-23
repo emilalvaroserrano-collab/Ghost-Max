@@ -144,12 +144,16 @@ class AppConnectors:
   unique={}
   for item in definitions:unique[(item["source"],item["name"])]=item
   return list(unique.values())
+ @staticmethod
+ def _catalog_state(server,servers,states):
+  if server not in servers:return "not_connected"
+  return states.get(server,"configured" if server in servers else "not_connected")
  def public_catalog(self):
   refresh_catalog()
   # Never include tokens, custom/imported servers, config paths or private account data.
   states=self._server_status()
   servers=self._servers(self._read_config())
-  return {"ok":True,"catalog":[{"id":ident,"status":states.get("max-"+ident,"configured" if "max-"+ident in servers else "not_connected")} for ident in CATALOG]}
+  return {"ok":True,"catalog":[{"id":ident,"status":self._catalog_state("max-"+ident,servers,states)} for ident in CATALOG]}
  def status(self):
   refresh_catalog()
   states=self._server_status()
@@ -157,7 +161,7 @@ class AppConnectors:
   catalog=[]
   for ident,(name,url,mode,docs) in CATALOG.items():
    server="max-"+ident
-   state=states.get(server,"configured" if server in servers else "not_connected")
+   state=self._catalog_state(server,servers,states)
    catalog.append({"id":ident,"server":server,"name":name,"url":url,"mode":mode,"docs":docs,"status":state})
   managed=[{"server":name,"status":states.get(name,"configured" if name in servers else "not_connected")}
            for name in sorted(set(servers)|set(states)) if name.startswith("max-")]

@@ -2527,7 +2527,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(403,"Open Max directly to manage connectors.")
                 if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
                 body=self.read_json()
-                if body.get("action") in ("configure","authorize","restart","reconnect","disconnect","forget") and (gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()):raise ApiError(409,"Wait for the active task to finish.")
+                if body.get("action") in ("configure","authorize","restart","reconnect","disconnect","forget","sign-out") and (gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()):raise ApiError(409,"Wait for the active task to finish.")
                 try:return self.send_json(200,CATALOG_SETUP.action(body))
                 except (AppConnectorError,OSError,subprocess.TimeoutExpired) as e:raise ApiError(400,str(e) if isinstance(e,AppConnectorError) else "Connector action did not finish.")
             if path.startswith("/api/app-connectors/"):
