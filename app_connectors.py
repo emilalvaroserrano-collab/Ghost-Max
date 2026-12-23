@@ -21,6 +21,9 @@ CATALOG={
 for key,title,host in [("gmail","Gmail","gmailmcp.googleapis.com"),("drive","Google Drive","drivemcp.googleapis.com"),("docs","Google Docs","docsmcp.googleapis.com"),("sheets","Google Sheets","sheetsmcp.googleapis.com"),("slides","Google Slides","slidesmcp.googleapis.com"),("calendar","Google Calendar","calendarmcp.googleapis.com"),("chat","Google Chat","chatmcp.googleapis.com"),("tasks","Google Tasks","tasksmcp.googleapis.com"),("people","Google Contacts","people.googleapis.com")]:
  CATALOG["google-"+key]=(title,"https://"+host+"/mcp/v1","client",GOOGLE_DOC)
 
+# Provider-published remote MCP endpoints; no connector is enabled until chosen.
+CATALOG.update({'canva': ('Canva', 'https://api.canva.com/connect/v1/mcp', 'client', 'https://www.canva.dev/docs/apps/mcp/'), 'hubspot': ('HubSpot', 'https://mcp.hubspot.com', 'client', 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server'), 'supabase': ('Supabase', 'https://mcp.supabase.com/mcp?read_only=true', 'oauth', 'https://supabase.com/docs/guides/ai-tools/mcp'), 'neon': ('Neon', 'https://mcp.neon.tech/mcp?readonly=true', 'oauth', 'https://neon.com/docs/ai/neon-mcp-server'), 'intercom': ('Intercom', 'https://mcp.intercom.com/mcp', 'oauth', 'https://developers.intercom.com/docs/guides/mcp'), 'datadog': ('Datadog (US1)', 'https://mcp.datadoghq.com/v1/mcp', 'oauth', 'https://docs.datadoghq.com/mcp_server/setup/'), 'paypal': ('PayPal', 'https://mcp.paypal.com/http', 'oauth', 'https://developer.paypal.com/ai-tools/mcp-server/')})
+
 class AppConnectors:
  def __init__(self,home,workspace,request,location,opencode):
   self.home=Path(home);self.workspace=Path(workspace);self.config=self.workspace/"opencode.json"
@@ -106,6 +109,11 @@ class AppConnectors:
   unique={}
   for item in definitions:unique[(item["source"],item["name"])]=item
   return list(unique.values())
+ def public_catalog(self):
+  # Never include tokens, custom/imported servers, config paths or private account data.
+  states=self._server_status()
+  servers=self._servers(self._read_config())
+  return {"ok":True,"catalog":[{"id":ident,"status":states.get("max-"+ident,"configured" if "max-"+ident in servers else "not_connected")} for ident in CATALOG]}
  def status(self):
   states=self._server_status()
   cfg=self._read_config();servers=self._servers(cfg)

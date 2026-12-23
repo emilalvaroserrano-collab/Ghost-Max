@@ -1956,6 +1956,9 @@ class Handler(BaseHTTPRequestHandler):
                     connectors=sum(1 for s in oc_request("GET",oc_location("/api/mcp"),timeout=6).get("data",[]) if isinstance(s.get("status"),dict) and s["status"].get("status")=="connected")
                 except Exception:online=False
                 return self.send_json(200,{"ok":True,"online":online,"version":service_info().get("version"),"models":models,"skills":skills,"connectors":connectors,"config":os.path.isfile(os.path.join(AGENT_DIR,"opencode.json"))})
+            if path == "/api/connector-catalog":
+                try:return self.send_json(200,APP_CONNECTORS.public_catalog())
+                except AppConnectorError as e:raise ApiError(503,str(e))
             if path == "/api/app-connectors":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to manage connectors.")

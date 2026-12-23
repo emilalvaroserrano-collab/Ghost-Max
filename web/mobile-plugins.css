@@ -1,0 +1,43 @@
+/* Native-feeling connector catalog; uses Max's existing dark amber palette. */
+#maxPluginBrowser{position:fixed;inset:0;width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;padding:0;background:#110e0d;color:#f5ede8;border:0;overflow:hidden}
+#maxPluginBrowser[open]{display:flex;flex-direction:column}
+#maxPluginBrowser::backdrop{background:#110e0d}
+.max-plugin-header{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #ffffff0b;flex:none}
+.max-plugin-header button{width:42px;height:42px;flex:none;border-radius:50%;background:#ffffff0e;display:grid;place-items:center;color:#f4e8df}
+.max-plugin-header svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.max-plugin-header h2{font-size:18px;letter-spacing:-.035em;flex:1;margin:0;min-width:0}
+#maxPluginList,#maxPluginDetail{flex:1;min-height:0;overflow:auto;padding:12px 14px 28px;overscroll-behavior:contain}
+#maxPluginList[hidden],#maxPluginDetail[hidden]{display:none!important}
+.max-plugin-search{display:flex;align-items:center;gap:10px;padding:0 14px;border-radius:999px;background:#ffffff0d;border:1px solid #ffffff10;height:46px;color:#b9a9a0}
+.max-plugin-search svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7}
+.max-plugin-search input{color:#f5ede8;width:100%;min-width:0;background:none;border:0;outline:0;font-size:16px}
+#maxPluginFilters{display:flex;overflow:auto;gap:7px;margin:14px -2px 10px;padding:2px;scrollbar-width:none}
+#maxPluginFilters button{flex:none;border-radius:999px;padding:8px 13px;color:#b7a99f;background:transparent;font-size:13px}
+#maxPluginFilters button[aria-pressed=true]{background:#68412c;color:#fff1e5}
+#maxPluginNotice{font-size:11px;color:#b4a194;margin:0 0 12px}
+#maxPluginRows{display:grid;gap:5px;border-radius:16px;overflow:hidden}
+.max-plugin-row{display:flex;align-items:flex-start;gap:11px;width:100%;padding:13px 12px;background:#211b18;text-align:left;min-height:78px;color:#f5ede8;border:0}
+.max-plugin-row:active{background:#372720}
+.max-plugin-logo{width:36px;height:36px;border-radius:9px;background:var(--logo-color);color:white;font-weight:750;display:grid;place-items:center;flex:none;font-size:17px;letter-spacing:-.05em;box-shadow:inset 0 0 0 1px #ffffff20}
+.max-plugin-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.max-plugin-info strong{font-size:16px;font-weight:620;line-height:1.25}
+.max-plugin-info>span{font-size:13px;color:#b9aba3;line-height:1.4}
+.max-plugin-info small{font-size:12px;color:#8e8178}
+.max-plugin-info small.connected{color:#9de4ba}
+.max-plugin-chevron{align-self:center;color:#a59185;font-size:25px;line-height:1}
+.max-plugin-empty{text-align:center;color:#b9a99f;padding:24px}
+.max-plugin-detail-hero{display:grid;justify-items:center;text-align:center;padding:25px 12px 22px}
+.max-plugin-detail-hero .max-plugin-logo{width:70px;height:70px;font-size:29px;border-radius:17px}
+.max-plugin-detail-hero h2{font-size:24px;margin:14px 0 0}
+.max-plugin-detail-hero p{font-size:14px;color:#baaaa1;line-height:1.5;margin:8px 0 14px}
+.max-plugin-state{font-size:12px;color:#e3ba9f;background:#37251d;border-radius:999px;padding:6px 12px}
+.max-plugin-detail-card{display:grid;gap:12px;padding:17px;background:#221a17;border:1px solid #ffffff12;border-radius:15px}
+.max-plugin-detail-card h3,.max-plugin-detail-card p{margin:0}
+.max-plugin-detail-card p{font-size:13px;color:#b9aaa1;line-height:1.5}
+.max-plugin-primary{background:#8d5434;color:#fff1e9;padding:12px;border-radius:10px;font-weight:650}
+.max-plugin-detail-card a{font-size:13px;color:#ffc59e;text-align:center;text-decoration:none;padding:6px}
+.bottom-nav [data-nav=screen]{position:relative}
+.bottom-nav [data-nav=screen][data-share-state=on]{color:#9ee6ba}
+.bottom-nav [data-nav=screen][data-share-state=connecting]{color:#ffcb9b}
+.bottom-nav [data-nav=screen][data-share-state=on]::after{content:"";position:absolute;top:6px;left:calc(50% + 11px);width:7px;height:7px;border-radius:50%;background:#68df9e;box-shadow:0 0 8px #68df9e}
+@media(max-width:760px){.sidebar>.brand{gap:8px;align-items:center}.brand>.brand-text{min-width:0}.brand>#maxVoiceSelect{display:block!important;flex:0 0 105px;max-width:44%;width:105px;min-height:42px;font-size:13px}}
