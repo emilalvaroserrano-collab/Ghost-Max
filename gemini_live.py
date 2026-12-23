@@ -626,6 +626,10 @@ LIVE_TOOLS = [
 ]
 
 TASK_PROMPT = """
+For requested document drafting in TextEdit or similar editors, focus and verify the exact document, then use type_text for the actual text, visibly progressive rather than an atomic paste. Do not simulate activity or add errors. Never paste long documents by default; respect Stop and target focus.
+
+If the user takes control of the Mac, stop desktop input and wait for them to explicitly give Max control. Keep conversational and coding work separate. Do not retry desktop actions until released. For a web search, identify the search field of the exact website in its content area; a browser address bar, tab search, or menu is not the website search box. Verify focus, type the requested query, submit, and confirm actual search results before acting further.
+
 Background tasks: desktop actions (click, type, open apps, routines…) run in the background so
 the conversation never waits. When you call one you immediately get {"status": "started",
 "task_id": …}; tool calls you make together form one task and run in order. Keep talking with

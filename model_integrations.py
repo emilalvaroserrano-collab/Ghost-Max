@@ -23,6 +23,7 @@ class ModelIntegrations:
         self.invalidate, self.data_dir = invalidate, data_dir
         self.lock = threading.RLock()
         self.attempt = None
+        self.claude_attempt = None
 
     def call(self, method, path, body=None):
         try:
@@ -118,19 +119,38 @@ class ModelIntegrations:
         directory=os.path.join(self.data_dir,"model-auth")
         os.makedirs(directory,mode=0o700,exist_ok=True)
         fd,path=tempfile.mkstemp(prefix="claude-login-",suffix=".command",dir=directory)
+        marker=path+".status"
+        with self.lock:self.claude_attempt={"marker":marker,"started":time.monotonic()}
+        with open(marker,"x") as f:f.write("pending")
+        os.chmod(marker,0o600)
         try:
             os.fchmod(fd,0o700)
             with os.fdopen(fd,"w") as f:
-                f.write("#!/bin/bash\nrm -f -- "+shlex.quote(path)+"\nexec "+shlex.quote(binary)+" auth login --claudeai\n")
+                f.write("#!/bin/bash\nrm -f -- "+shlex.quote(path)+"\n"+shlex.quote(binary)+" auth login --claudeai\nrc=$?\nprintf '%s\\n' \"$rc\" > "+shlex.quote(marker)+"\nexit \"$rc\"\n")
             subprocess.run(["/usr/bin/open","-a","Terminal",path],check=True,timeout=8,
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         except Exception:
             try:os.unlink(path)
             except OSError:pass
+            try:os.unlink(marker)
+            except OSError:pass
+            with self.lock:self.claude_attempt=None
             raise IntegrationError("Could not open Claude Code's official sign-in on the Mac.") from None
         return {"ok":True}
 
     def connect_claude(self):
+        with self.lock:
+            attempt=self.claude_attempt
+            if attempt:
+                try:
+                    with open(attempt["marker"]) as f:outcome=f.read().strip()
+                except OSError:outcome="pending"
+                if outcome=="pending" and time.monotonic()-attempt["started"]<900:
+                    raise IntegrationError("Finish the Claude Code account sign-in first.")
+                self.claude_attempt=None
+                try:os.unlink(attempt["marker"])
+                except OSError:pass
+                if outcome!="0":raise IntegrationError("Claude sign-in ended before authorization was verified.")
         binary=self.claude_binary()
         if not binary:raise IntegrationError("Install Claude Code on this Mac first.")
         try:

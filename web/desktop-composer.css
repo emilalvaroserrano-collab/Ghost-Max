@@ -31,3 +31,42 @@
 .max-prompt-menu>button.hidden,.max-composer-unified:has(#liveBar.hidden) .max-prompt-menu .max-live-tool{display:none!important}
 @media(max-width:900px){.max-composer-unified #liveBar .gx-model-select{max-width:145px;font-size:11px}}
 }
+/* Stable desktop composer: reserve each control slot in every session state. */
+@media(min-width:761px) and (hover:hover){
+.composer.max-composer-unified{display:grid;grid-template-columns:34px minmax(0,1fr) 34px 34px 34px 34px;grid-template-rows:auto 34px;align-items:center;justify-items:stretch;gap:6px}
+.composer.max-composer-unified #input{grid-column:1/-1;grid-row:1;width:100%;min-width:0}
+.max-composer-unified .max-prompt-tools{grid-column:1;grid-row:2;justify-self:start}
+.max-composer-unified #liveBar:not(.hidden){display:contents!important}
+.max-composer-unified #liveBar .gx-model-select{grid-column:2;grid-row:2;justify-self:start;max-width:min(190px,100%);margin:0!important}
+.max-composer-unified #stopButton{grid-column:3;grid-row:2;margin:0!important;justify-self:end}
+.max-composer-unified #stopButton.hidden{visibility:hidden!important;display:grid!important;pointer-events:none!important}
+.max-composer-unified #sendButton{grid-column:4;grid-row:2;margin:0!important;justify-self:end}
+.max-composer-unified #micButton{grid-column:5;grid-row:2;margin:0!important;justify-self:end}
+.max-composer-unified #liveToggle{grid-column:6;grid-row:2;margin:0!important;justify-self:end}
+.max-composer-unified #liveEnd{display:none!important}
+}
+/* Compact and narrow windows keep the same slots during Live, too. */
+@media(max-width:760px), (hover:none) and (min-width:761px){
+#liveBar:not(.hidden){display:grid!important;grid-template-columns:minmax(0,1fr) 40px 40px 40px 40px;grid-template-rows:40px;gap:5px;align-items:center;justify-items:stretch;min-width:0}
+#liveBar .gx-model-select{grid-column:1;grid-row:1;width:100%;max-width:100%;min-width:0;margin:0!important}
+#liveBar [data-gx-share]{grid-column:2;grid-row:1}
+#liveBar [data-gx-ocr]{grid-column:3;grid-row:1}
+#liveBar #liveKey{grid-column:4;grid-row:1;min-width:0;width:40px;padding:0;font-size:10px;white-space:normal}
+#liveBar #liveKey.hidden{display:block!important;visibility:hidden!important;pointer-events:none!important}
+#liveBar #liveToggle{grid-column:5;grid-row:1;margin:0!important;justify-self:end}
+#liveBar #liveEnd{display:none!important}
+.composer:not(.max-composer-unified){display:grid;grid-template-columns:42px minmax(0,1fr) 42px 42px;align-items:center;gap:6px}
+.composer:not(.max-composer-unified) #micButton{grid-column:1;grid-row:1;margin:0!important}
+.composer:not(.max-composer-unified) #input{grid-column:2;grid-row:1;width:100%;min-width:0}
+.composer:not(.max-composer-unified) #stopButton{grid-column:3;grid-row:1;margin:0!important}
+.composer:not(.max-composer-unified) #stopButton.hidden{display:grid!important;visibility:hidden!important;pointer-events:none!important}
+.composer:not(.max-composer-unified) #sendButton{grid-column:4;grid-row:1;margin:0!important}
+}
+@media(min-width:761px) and (hover:hover){
+.composer.max-composer-unified{grid-template-columns:34px minmax(0,190px) 64px minmax(0,1fr) 34px 34px 34px 34px}
+.max-composer-unified #maxGoalComposer{grid-column:3;grid-row:2;justify-self:start;align-self:center;min-height:32px;max-width:64px;margin:0!important;white-space:nowrap}
+.max-composer-unified #stopButton{grid-column:5}
+.max-composer-unified #sendButton{grid-column:6}
+.max-composer-unified #micButton{grid-column:7}
+.max-composer-unified #liveToggle{grid-column:8}
+}

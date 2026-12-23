@@ -12,7 +12,7 @@ cp -R "$DEST" "$BACKUP"
 
 echo "Copying upgraded files"
 # Every module server.py imports must be listed here.
-cp "$SRC"/{server.py,model_integrations.py,skill_imports.py,app_connectors.py,scheduled_tasks.py,project_registry.py,project_tools.py,project_images.py,project_ide.py,git_workspace.py,max_artifacts.py,max_personalization.py,mcp_ghost.py,gemini_live.py,action_center.py,routines.py,safety.py,desktop_lock.py,live_tasks.py,memory.py,clipboard_center.py,ghost-remote.sh,test_upgrades.py,test_safety.py,e2e_safety.py,CLAUDE.md} "$DEST"/
+cp "$SRC"/{server.py,model_integrations.py,skill_imports.py,app_connectors.py,scheduled_tasks.py,project_registry.py,project_tools.py,project_images.py,project_ide.py,git_workspace.py,max_artifacts.py,max_personalization.py,mcp_ghost.py,gemini_live.py,action_center.py,control_hold.py,routines.py,safety.py,desktop_lock.py,live_tasks.py,memory.py,clipboard_center.py,ghost-remote.sh,test_upgrades.py,test_safety.py,e2e_safety.py,CLAUDE.md} "$DEST"/
 mkdir -p "$DEST/web" "$DEST/.opencode/agents"
 cp "$SRC"/web/* "$DEST/web/"
 cp "$SRC/.opencode/agents/ghost-operator.md" "$DEST/.opencode/agents/"

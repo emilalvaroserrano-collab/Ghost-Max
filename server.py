@@ -1791,14 +1791,22 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             if path=="/api/max-remote":
-                host=PUBLIC_HOST
-                if not host:
-                    try:
-                        with open(os.path.join(BASE_DIR,"max-cloudflare","Caddyfile")) as f:
-                            match=re.search(r"(?m)^\s*@wronghost not host ([A-Za-z0-9.-]+)\s*$",f.read(65536))
+                # Custom Cloudflare gateway takes precedence over legacy ngrok.
+                host=None
+                try:
+                    with open(os.path.join(BASE_DIR,"max-cloudflare","Caddyfile")) as f:
+                        match=re.search(r"(?m)^\s*@wronghost not host ([A-Za-z0-9.-]+)\s*$",f.read(65536))
                         if match:host=match.group(1)
-                    except OSError:pass
-                return self.send_json(200,{"ok":True,"url":("https://"+host+"/operator.html") if host and re.fullmatch(r"[A-Za-z0-9.-]+",host) else None})
+                except OSError:pass
+                host=host or PUBLIC_HOST
+                url=("https://"+host+"/operator.html") if host and re.fullmatch(r"[A-Za-z0-9.-]+",host) else None
+                qr=None
+                if url:
+                    try:
+                        out=subprocess.run(["/opt/homebrew/bin/qrencode","-t","PNG","-s","7","-m","4","-o","-",url],capture_output=True,check=True,timeout=5).stdout
+                        if out.startswith(b"\x89PNG") and len(out)<65536:qr="data:image/png;base64,"+base64.b64encode(out).decode("ascii")
+                    except (OSError,subprocess.SubprocessError):pass
+                return self.send_json(200,{"ok":True,"url":url,"qr":qr})
             if path=="/api/project-ide/context":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"IDE context is local-only.")
                 try:return self.send_json(200,{"ok":True,"context":PROJECT_IDE.get((self.query().get("project_id") or ["ghost-max"])[0])})
@@ -1886,6 +1894,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, "selected": gemini_live.selected_voice(), "voices": gemini_live.VOICES})
             if path == "/api/live/models":
                 return self.api_live_models()
+            if path == "/api/take-control":
+                import control_hold
+                return self.send_json(200,{"ok":True,"held":control_hold.held()})
             if path == "/api/safety":
                 st = SAFETY.status()
                 busy = st["automation_active"] or gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()
@@ -2134,6 +2145,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_start_ghost()
             if path == "/api/start-opencode":
                 return self.api_start_opencode()
+            if path == "/api/take-control":
+                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1": raise ApiError(403,"Use Take Control on your Mac.")
+                import control_hold
+                body=self.read_json(); action=body.get("action")
+                if action=="take":
+                    control_hold.set_held(True)
+                    try:mcp_ghost.abort_input("user took control")
+                    except Exception:pass
+                    gemini_live.TASKS.cancel("all",reason="user took control")
+                    RUNNER.cancel_all();ACTIONS.deny_pending(by="user took control")
+                elif action=="give":
+                    control_hold.set_held(False)
+                else:raise ApiError(400,"Unknown control action")
+                return self.send_json(200,{"ok":True,"held":control_hold.held()})
             if path == "/api/safety/stop":
                 # Always allowed (local and remote): stopping is never gated.
                 body = self.read_json()
