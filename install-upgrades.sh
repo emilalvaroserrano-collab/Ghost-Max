@@ -15,10 +15,10 @@ echo "Copying upgraded files"
 cp "$SRC"/{server.py,model_integrations.py,skill_imports.py,app_connectors.py,scheduled_tasks.py,project_registry.py,project_tools.py,project_images.py,project_ide.py,git_workspace.py,max_artifacts.py,max_personalization.py,mcp_ghost.py,gemini_live.py,action_center.py,control_hold.py,peekaboo_bridge.py,guarded_peekaboo_mcp.py,configure_peekaboo.py,routines.py,safety.py,desktop_lock.py,live_tasks.py,memory.py,clipboard_center.py,ghost-remote.sh,test_upgrades.py,test_safety.py,e2e_safety.py,CLAUDE.md} "$DEST"/
 mkdir -p "$DEST/web" "$DEST/.opencode/agents"
 cp "$SRC"/web/* "$DEST/web/"
-cp "$SRC/.opencode/agents/ghost-operator.md" "$SRC/.opencode/agents/max-computer-worker.md" "$DEST/.opencode/agents/"
+cp "$SRC/.opencode/agents/ghost-operator.md" "$SRC/.opencode/agents/max-computer-worker.md" "$SRC/.opencode/agents/max-ghost-worker.md" "$DEST/.opencode/agents/"
 chmod +x "$DEST/ghost-remote.sh"
 
-echo "Registering guarded Peekaboo MCP (requires the official Peekaboo CLI)"
+echo "Configuring Ghost Max operator; preserving optional Peekaboo disabled"
 python3 "$DEST/configure_peekaboo.py"
 echo "Mac sleep and screen-lock settings were left unchanged."
 

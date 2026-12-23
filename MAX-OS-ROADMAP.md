@@ -99,3 +99,8 @@ Remaining critical gate: macOS Accessibility and Screen Recording grants for the
 - Take Control separates foreground input ownership from background work; global emergency Stop remains. The first running-worker test was cancelled by user mouse takeover; subsequent foreground ownership fix compiled and passed isolated tests. Full post-fix end-to-end voice action remains pending explicit user Resume and live retest.
 - ChatGPT and Claude account status refresh verified. GitHub local official OAuth connector is configured but needs user authorization.
 - macOS companion DMG v1.1.3 is ad-hoc signed, not notarized; requires the existing Max backend, OpenCode and official Peekaboo CLI. qrencode is optional for QR image generation. Do not change macOS lock/sleep settings or TCC grants during installation.
+
+## v1.1.4 — Ghost Max real cursor operator
+- The user chose Ghost Max native desktop controls instead of Peekaboo. The selected OpenCode model remains the operator; Gemini is voice/orchestration only. Optional Peekaboo connector disabled; no fallback to direct Gemini desktop tools.
+- New dedicated job-scoped Ghost Max tool schemas wrap actual desktop actions with existing approval, focus, Stop and Take Control guards. Mutating inputs require current target-app observations; documents use progressive typing.
+- An actual running backend worker using maxos/max-computer-use-1#high completed ghost_task_computer_status and returned real cursor/accessibility readiness. Expanded user benchmark/voice-action acceptance is pending. Physical foreground input cannot run concurrently with the user's pointer; Take Control stops foreground input, without claiming independent background UI.

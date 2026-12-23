@@ -1028,7 +1028,7 @@ class CodingWorker:
             "result": t["result"], "error": t["error"],
             "created": t["created"], "started": t["started"], "finished": t["finished"],
             "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
-            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "evidence": t.get("evidence"),
+            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "evidence": t.get("evidence"),
         }
 
     def _prune(self):
@@ -1399,7 +1399,7 @@ class CodingWorker:
 
 
 class OperatorWorker(CodingWorker):
-    """Voice-owned worker: pinned OpenCode model; only lease-scoped Peekaboo tools."""
+    """Voice-owned worker: pinned OpenCode model; only lease-scoped Ghost Max tools."""
     def submit(self, objective, owner):
         import peekaboo_bridge as pb
         objective=str(objective or "").strip()
@@ -1414,7 +1414,7 @@ class OperatorWorker(CodingWorker):
                   "session_id":None,"status":"queued","progress":[],"result":None,"error":None,
                   "created":time.time(),"started":time.time(),"finished":None,"action_id":None,
                   "first_progress_s":None,"elapsed_s":None,"cancel":False,"source":"gemini-live",
-                  "owner":owner,"kind":"operator","model":model,"seen_ids":set(),"msg_sig":{},
+                  "owner":owner,"kind":"operator","engine":"ghost-max","model":model,"seen_ids":set(),"msg_sig":{},
                   "lease":pb.create_lease(self.timeout_s+60)}
             self.tasks[tid]=task; self.order.append(tid); self._prune()
         self._emit({"type":"coding_started","task":self._public(task)})
@@ -1429,7 +1429,7 @@ class OperatorWorker(CodingWorker):
     def _dispatch(self,t):
         try:
             model=t["model"]
-            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":"max-computer-worker",
+            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":"max-ghost-worker",
                   "location":{"directory":LOCATION},"model":{k:model[k] for k in ("providerID","id","variant") if model.get(k)}},timeout=30)
             sid=(res.get("data") or {}).get("id")
             if not sid: raise CodingError("No worker session")
@@ -1437,7 +1437,7 @@ class OperatorWorker(CodingWorker):
                 t["session_id"]=sid
                 if t["cancel"]: self._interrupt(t); return
                 t["status"]="running"
-            prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only the official max-peekaboo MCP tools with the job lease in every call. List windows, observe exact app+window, verify field, perform requested action and re-observe. Never use legacy Ghost tools, shell, or arbitrary file operations. Report actual evidence."
+            prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
             self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
             if t["cancel"]: self._interrupt(t); return
             self._run(t)
@@ -1450,9 +1450,9 @@ class OperatorWorker(CodingWorker):
         except Exception: evidence=[]
         t["evidence"]=evidence
         pb.revoke(t.get("lease"))
-        if status=="completed" and not any(e.get("kind")=="official-peekaboo" for e in evidence):
+        if status=="completed" and not any(e.get("kind")=="ghost-max" for e in evidence):
             status="failed"
-            kw["error"]="OpenCode returned text without any official Peekaboo tool evidence."
+            kw["error"]="OpenCode returned text without actual Ghost Max tool evidence."
         done=super()._finish(t,status,**kw)
         if status!="completed" and done: self._interrupt(t)
         return done
@@ -1469,6 +1469,11 @@ class OperatorWorker(CodingWorker):
         with self.lock:
             hit=[t for t in self.tasks.values() if t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) and (task_id=="all" or t["id"]==task_id)]
             for t in hit: t["cancel"]=True; pb.revoke(t.get("lease"))
+        if hit:
+            import control_hold
+            if control_hold.foreground_active():
+                try:mcp_ghost.abort_input("operator cancelled")
+                except Exception:pass
         for t in hit: self._finish(t,"cancelled",error="cancelled by user")
         return {"ok":True,"cancelled":[self._public(t) for t in hit]}
 

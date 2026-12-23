@@ -39,7 +39,7 @@ class Tests(unittest.TestCase):
             if path=="/api/session": return {"data":{"id":"s1"}}
             if path.endswith("/prompt"):
                 task=next(iter(worker.tasks.values()))
-                pb.update(task["lease"],{"evidence":[{"kind":"official-peekaboo","tool":"permissions"}]})
+                pb.update(task["lease"],{"evidence":[{"kind":"ghost-max","tool":"computer_status"}]})
             return {}
         worker=OperatorWorker(oc_request_fn=oc,get_messages=lambda sid:[{"id":"x","type":"assistant","text":"Done"},{"id":"y","type":"idle"}],model_preference=pref)
         events=[];worker.subscribe(events.append)
@@ -48,7 +48,7 @@ class Tests(unittest.TestCase):
         self.wait(lambda:not worker.busy())
         self.assertEqual(task["model"]["id"],"A")
         self.assertEqual(calls[0][1]["model"]["id"],"A")
-        self.assertEqual(calls[0][1]["agent"],"max-computer-worker")
+        self.assertEqual(calls[0][1]["agent"],"max-ghost-worker")
         self.assertEqual(worker.status(owner="voice2")["tasks"],[])
         self.assertEqual(worker.status(task["task_id"],"voice1")["task"]["status"],"completed")
         self.assertTrue(events[-1]["task"]["evidence"])

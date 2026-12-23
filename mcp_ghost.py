@@ -1207,9 +1207,13 @@ def run_tool(name, args, source="agent"):
             if control_hold.held(): raise ToolError(control_hold.block_message())
             timing["exec_start"] = time.time()
             timing["lock_wait_ms"] = int((timing["exec_start"] - t_wait) * 1000)
+            fg=source.startswith("ghost-operator-job:")
+            if fg:control_hold.begin_foreground()
             try:
+                if fg and control_hold.held():raise ToolError(control_hold.block_message())
                 result = tool["handler"](args)
             finally:
+                if fg:control_hold.end_foreground()
                 timing["exec_end"] = time.time()
     except Exception as e:
         try:
@@ -1868,6 +1872,46 @@ TOOLS.extend(PEEKABOO_TOOLS)
 TOOLS_BY_NAME.update({t["name"]:t for t in PEEKABOO_TOOLS})
 
 
+
+# Dedicated job-scoped Ghost Max computer engine; selected OpenCode model operates it.
+GHOST_TASK_NAMES=("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","click_text","click","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_find_tabs","chrome_focus_tab","chrome_close_tab","wait")
+GHOST_TASK_READ=frozenset(("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","chrome_find_tabs","wait"))
+GHOST_TASK_TARGET=frozenset(("click_text","click","move_pointer","drag","scroll","type_text","press_key"))
+GHOST_TASK_PROTECTED=("max os","ghost max","ghost-max","ghost operator","chatgpt","keychain","passwords","terminal","script editor","automator")
+def _ghost_task(name,args):
+    import peekaboo_bridge as leases
+    import control_hold
+    job=args.get("job");data=leases.lease(job);actual=dict(args);actual.pop("job",None)
+    st=safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False:raise ToolError("Max stopped or safety unavailable; no action executed.")
+    read=name in GHOST_TASK_READ or name=="window" and str(actual.get("action","")).lower() in ("list","ls","windows")
+    if control_hold.held() and not read:raise ToolError(control_hold.block_message())
+    app=str(actual.get("app","")).strip()
+    if app and any(x in app.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
+    if not read and name in GHOST_TASK_TARGET:
+        if not app:raise ToolError("Specify the actual target app and verify its window first.")
+        obs=data.get("ghost_observation") or {}
+        if obs.get("app", "").casefold()!=app.casefold() or time.time()-float(obs.get("at",0))>45:
+            raise ToolError("Observe the target app with get_ocr or screenshot after focusing it. Do not click or type on a stale observation.")
+        if app.casefold() in ("google chrome","chrome") and name=="click_text" and str(actual.get("text","")).strip().casefold() in ("search","tab search"):
+            raise ToolError("Use fresh OCR coordinates inside the actual webpage search box, not Chrome Tab Search or address bar.")
+    if name=="open_app" and not app:raise ToolError("Name the application explicitly before opening a target.")
+    result=run_tool(name,actual,source="ghost-operator-job:"+job[:8])
+    current=leases.lease(job);changes={"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":name,"app":app,"status":"result returned"}]}
+    if name in ("get_ocr","screenshot","inspect_at"):
+        try:observed=daemon({"cmd":"status"},timeout=3).get("frontmost","")
+        except Exception:observed=""
+        if observed and not any(x in observed.casefold() for x in GHOST_TASK_PROTECTED):changes["ghost_observation"]={"app":observed,"at":time.time()}
+    elif not read and name!="move_pointer":changes["ghost_observation"]={}
+    leases.update(job,changes)
+    return result
+
+def _make_ghost_task_tool(name):
+    src=TOOLS_BY_NAME[name];schema=json.loads(json.dumps(src["inputSchema"]));schema.setdefault("properties",{})["job"]={"type":"string","description":"Active operator job lease from the user task."};schema.setdefault("required",[]).append("job")
+    if name in GHOST_TASK_TARGET and "app" not in schema["required"]:schema["required"].append("app")
+    return {"name":"ghost_task_"+name,"description":"Ghost Max real cursor/desktop tool: "+src["description"],"inputSchema":schema,"handler":lambda args:_ghost_task(name,args)}
+GHOST_OPERATOR_TOOLS=[_make_ghost_task_tool(n) for n in GHOST_TASK_NAMES]
+TOOLS.extend(GHOST_OPERATOR_TOOLS);TOOLS_BY_NAME.update({t["name"]:t for t in GHOST_OPERATOR_TOOLS})
 
 # ---------------------------------------------------------------------------
 # MCP protocol

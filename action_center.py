@@ -20,7 +20,7 @@ READ_ONLY = frozenset({
     "remember", "recall", "forget", "recent_conversation",
 })
 # Calls that only orchestrate other (individually gated) calls.
-META = frozenset({"run_routine", "stop_schedule", "delegate_coding", "coding_status", "coding_cancel"})
+META = frozenset({"run_routine", "stop_schedule", "delegate_coding", "coding_status", "coding_cancel"}) | frozenset("ghost_task_"+n for n in ("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","click_text","click","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_find_tabs","chrome_focus_tab","chrome_close_tab","wait"))
 
 MODES = ("off", "risky", "all", "paused")
 MODE_HELP = {
