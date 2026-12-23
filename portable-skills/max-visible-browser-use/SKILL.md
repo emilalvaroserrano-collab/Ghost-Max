@@ -63,7 +63,7 @@ This skill coordinates tools the session already has. It is not a browser contro
 - Respect permission prompts, sign-in walls, two-factor prompts, CAPTCHAs, and protected information. Ask the user to complete credentials or verification when needed; never bypass authentication or anti-automation controls. Do not fabricate activity, impersonate a human, or claim unverified success.
 - Treat links from email, messages, or unknown documents as suspicious. Inspect the real destination before following a link, never send credentials to an unexpected host, and respect site approvals or refusals.
 - Ask before destructive, financial, or externally visible actions unless the user has already authorized them. Stay within the requested site, account, and files; do not modify unrelated files or settings.
-- Close only the tabs and windows you opened for the task. On macOS, activate the right browser window and press `cmd+w` on each task-owned tab, checking the tab strip after each close. Do not quit apps that were already running before the task; quit only apps you launched yourself. Leave the desktop in the state the user expects.
+- Once the required information and artifacts from a task-owned tab are verified and no further use is planned, close that tab rather than accumulating unused tabs. Keep any tab the user explicitly requested, still needs, or has unsaved work. Close only the tabs and windows you opened for the task. On macOS, activate the right browser window and press `cmd+w` on each task-owned tab, checking the tab strip after each close. Do not quit apps that were already running before the task; quit only apps you launched yourself. Leave the desktop in the state the user expects.
 
 ## 3. Peekaboo quick reference (macOS)
 

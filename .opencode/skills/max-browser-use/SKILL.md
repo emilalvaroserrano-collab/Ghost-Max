@@ -26,6 +26,7 @@ operations, and coding do not need this skill unless the user asks for visible U
 - Let the user move the mouse when no foreground action is needed. If Take Control
   is held, native work may continue; the actual Ghost input tool waits for Give
   Back Control. After handoff, refresh OCR before resuming the same task.
+- Keep the browser tidy: track tabs the task opened. Once all needed facts and outputs from a task-owned tab are verified and no further use is planned, close that tab. Leave pre-existing tabs, saved sessions, and unsaved work untouched; preserve a tab if the user requests it or you still need it.
 - Do not use shell, AppleScript, hidden browser automation, or unrelated tools
   to circumvent the foreground gate or consent. Do not type credentials into logs.
   Keep the user's working browser session intact; avoid unrelated tabs/accounts.
