@@ -190,10 +190,10 @@
     } catch (e) {
       toast("Could not load models: " + e.message, "error", 7000);
     }
-    restoreModel();
+    await restoreModel();
     if (!isLive()) await restoreSession();
     connectEvents();
-    state.statusTimer = setInterval(refreshStatus, 15000);
+    state.statusTimer = setInterval(() => { refreshStatus(); refreshOperatorModel().catch(()=>{}); }, 15000);
     state.pollTimer = setInterval(() => {
       if (state.busy && Date.now() - state.lastEvent > 6000) {
         reconcileMessages(true).catch(() => {});
@@ -316,37 +316,48 @@
     if (!$("modelModal").classList.contains("hidden")) renderModelList();
   }
 
-  function restoreModel() {
-    let stored = null;
-    try {
-      stored = JSON.parse(localStorage.getItem(STORE_MODEL) || "null");
-    } catch (_) {
-      stored = null;
-    }
-    const find = (ref) => {
-      if (!ref) return null;
-      return state.models.find((m) => m.providerID === ref.providerID && m.modelID === (ref.id || ref.modelID)) || null;
-    };
-    const selected = stored && stored.providerID !== liveModel.providerID ? stored : null;
-    const chosen =
-      find(selected) ||
-      find(state.recommended) ||
-      find(state.defaultModel) ||
-      state.models.find((m) => m.tools) ||
-      state.models[0] ||
-      null;
-    if (!chosen) {
-      if (selected) setModel(selected, { persist: false });
-      else updateModelUI();
-      return;
-    }
-    const variant =
-      selected && selected.variant && chosen.variants && chosen.variants.includes(selected.variant)
-        ? selected.variant
-        : chosen.variant;
-    setModel({ providerID: chosen.providerID, id: chosen.modelID, variant }, { persist: false });
+  // The Mac worker preference is authoritative across phone, web and desktop.
+  // Never restore a stale browser-only model over the operator's actual setting.
+  let modelWrite = null, modelGeneration = 0;
+  function sameModel(a,b) {
+    return JSON.stringify(normalizeRef(a)) === JSON.stringify(normalizeRef(b));
   }
-
+  async function refreshOperatorModel() {
+    const generation=modelGeneration;
+    if(modelWrite)return modelWrite;
+    const d=await api("/api/operator/models");
+    if(modelWrite||generation!==modelGeneration)return state.model;
+    if(!d.selected){
+      state.model=null;updateModelUI();
+      throw new Error(d.error||"No available operator model. Choose one.");
+    }
+    if(!sameModel(d.selected,state.model)){
+      setModel(d.selected);
+      window.dispatchEvent(new CustomEvent("max:model-changed",{detail:{model:state.model,mode:state.mode,target:"operator"}}));
+    }
+    return state.model;
+  }
+  async function restoreModel() {
+    try { await refreshOperatorModel(); }
+    catch(e){state.model=null;updateModelUI();toast("Operator model: "+e.message,"error",7000);}
+  }
+  async function selectOperatorModel(ref) {
+    if(modelWrite)return modelWrite;
+    modelGeneration++;
+    modelWrite=(async()=>{
+      const d=await api("/api/operator/model",{method:"POST",body:JSON.stringify({model:ref})});
+      if(!sameModel(d.model,ref))throw new Error("OpenCode did not confirm the selected model.");
+      setModel(d.model);
+      document.dispatchEvent(new CustomEvent("ghost:operator-model",{detail:{model:state.model}}));
+      window.dispatchEvent(new CustomEvent("max:model-changed",{detail:{model:state.model,mode:state.mode,target:"operator"}}));
+      if(!isLive()&&!state.busy){
+        try{await syncSessionModel()}catch(e){toast("Model saved. Text session will sync before the next task: "+e.message,"warn",7000)}
+      }
+      return state.model;
+    })();
+    try{return await modelWrite}finally{modelWrite=null;modelGeneration++}
+  }
+  window.MaxOperatorModel={set:selectOperatorModel,load:refreshOperatorModel,current:()=>state.model,models:()=>state.models};
   function setModel(ref, opts = {}) {
     const norm = normalizeRef(ref);
     if (!norm) return;
@@ -374,7 +385,7 @@
       ? [info.provider, formatContext(info.context) + " ctx", info.free ? "free" : "paid"].join(" · ")
       : (state.model ? state.model.providerID : "No model selected");
     $("modelName").textContent = name;
-    $("modelMeta").textContent = (isLive() ? "Operator · " : "") + meta + (info && !info.tools ? " · no tools" : "");
+    $("modelMeta").textContent = (isLive() ? "Operator · " : "") + meta + (state.model?.variant ? " · "+state.model.variant : "") + (info && !info.tools ? " · no tools" : "");
     $("modelTop").textContent = name;
     $("speaker").classList.toggle("hidden", !isLive());
     const dot = $("modelDot");
@@ -514,13 +525,11 @@
   }
 
   async function syncSessionModel() {
-    if (!state.sessionID || isLive() || !state.model) return;
-    try {
-      await api("/api/model", {
-        method: "POST",
-        body: JSON.stringify({ sessionID: state.sessionID, model: state.model }),
-      });
-    } catch (_) {}
+    if (!state.sessionID || isLive() || !state.model || state.busy) return;
+    await api("/api/model", {
+      method: "POST",
+      body: JSON.stringify({ sessionID: state.sessionID, model: state.model }),
+    });
   }
 
   async function applyModel() {
@@ -532,10 +541,8 @@
     try {
       // Operator-model change only. It never calls /api/live/model, never stops or reopens the
       // Gemini Live session, never clears chat, and never changes mic/speaker state.
-      setModel(ref);
-      await syncSessionModel();
+      await selectOperatorModel(ref);
       closeModelModal();
-      window.dispatchEvent(new CustomEvent("max:model-changed", { detail: { model: ref, mode: state.mode, target: "operator" } }));
       toast("Operator model: " + m.name, "success");
       if (!m.tools) {
         toast("This model has no tool support, so it may not be able to control your Mac.", "warn", 7000);
@@ -561,13 +568,11 @@
         const res = await api("/api/session/" + encodeURIComponent(sid));
         state.session = res.data;
         state.sessionID = sid;
-        if (!state.model && state.session && state.session.model) {
-          setModel(state.session.model, { persist: true });
-        }
+
         await loadMessages();
         const time = state.session?.time || {};
         setBusy(Number(time.busy || 0) > Number(time.idle || 0));
-        await syncSessionModel();
+        try{await syncSessionModel()}catch(e){toast("Text session model will sync before next task: "+e.message,"warn");}
         updateSessionTitle();
         window.dispatchEvent(new CustomEvent("max:session-changed", { detail: { id: sid, title: state.session?.title || "" } }));
         return;
@@ -1296,6 +1301,7 @@
     const input = $("input");
     const text = String(textOverride !== undefined ? textOverride : input.value).trim();
     if (!text) return;
+    try{await refreshOperatorModel()}catch(e){toast("Operator model unavailable: "+e.message,"error",7000);return;}
     const attached=window.MaxPluginCompose?.selected();
     if(attached){
       const tool=await window.MaxPluginCompose.validate();
@@ -1332,6 +1338,7 @@
       }
     }
 
+    try{await syncSessionModel()}catch(e){toast("Could not sync selected operator model: "+e.message,"error",7000);return;}
     state.items.push({
       kind: "user",
       id: "local-" + Date.now(),
@@ -1603,7 +1610,7 @@
       state.session = res.data;
       state.sessionID = id;
       state.items = [];
-      if (!state.model && state.session && state.session.model) setModel(state.session.model, { persist: true });
+
       try { localStorage.setItem(STORE_SESSION, id); } catch (_) {}
       await syncSessionModel();
       updateSessionTitle();
@@ -1659,7 +1666,9 @@
   };
 
   function bindEvents() {
-    document.addEventListener("ghost:models-refresh",()=>loadModels().catch(()=>{}));
+    document.addEventListener("ghost:models-refresh",()=>loadModels().then(refreshOperatorModel).catch(()=>{}));
+    window.addEventListener("focus",()=>refreshOperatorModel().catch(()=>{}));
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshOperatorModel().catch(()=>{});});
     $("newChat").addEventListener("click", newChat);
     $("modelButton").addEventListener("click", openModelModal);
     $("modelTop").addEventListener("click", openModelModal);

@@ -10,7 +10,7 @@ def set_held(value):
     else: PATH.unlink(missing_ok=True)
     return held()
 def block_message():
-    return 'You have control of the Mac. Wait until the user chooses Give Max control; do not retry desktop input.' if held() else None
+    return 'You have control of the Mac. Wait until the user chooses Give Back Control; do not retry desktop input.' if held() else None
 
 # Only a real foreground Peekaboo action owns the shared pointer.
 FG=PATH.with_name("max-foreground-active")

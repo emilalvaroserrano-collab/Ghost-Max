@@ -54,6 +54,7 @@ window.MaxLive = (onEvent) => {
     notify();
   }
   if (speaker) speaker.onclick = () => setSpeaker(!speakerOn);
+  document.addEventListener("click",e=>{const b=e.target.closest("[data-max-speaker]");if(b&&!b.disabled)setSpeaker(!speakerOn)});
   setSpeaker(speakerOn);
   const liveToggle = $("liveToggle");
   function syncLiveToggle(text="") {

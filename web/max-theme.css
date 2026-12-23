@@ -86,3 +86,20 @@ body #maxSkillsPage .max-plugin-header>button{
   border:1px solid var(--line-strong);background:var(--panel-2);color:var(--text)
 }
 .max-theme-header{display:flex;justify-content:space-between;min-width:0}
+/* Both main and expanded Live headers use the same icon-only emergency control. */
+body .topbar .gx-header-stop-slot .gx-estop-label,
+body #callStop .call-stop-label{display:none!important}
+body .topbar .gx-header-stop-slot .gx-estop{
+  justify-content:center;gap:0!important;white-space:normal;box-shadow:none
+}
+body .topbar .gx-header-stop-slot .gx-estop-dot,
+body #callStop .call-stop-dot{
+  display:block!important;width:12px;height:12px;flex:0 0 12px;background:#ff4d6a;border-radius:3px
+}
+body .topbar .gx-header-stop-slot .gx-estop-busy .gx-estop-dot,body #callStop.call-stop-busy .call-stop-dot{background:white}
+body .topbar .gx-header-stop-slot .gx-estop-on .gx-estop-dot,body #callStop.call-stop-stopped .call-stop-dot{background:#1a0207;clip-path:polygon(18% 0,100% 50%,18% 100%);border-radius:0}
+body #callStop,body #callMinimize{display:grid;place-items:center;padding:0!important;width:var(--max-control-size)!important;height:var(--max-control-size)!important;min-width:var(--max-control-size)!important;min-height:var(--max-control-size)!important;border-radius:var(--max-control-radius)!important}
+body #callStop{color:#ffd0d8;background:#2a0e15;border:1px solid #ff6b8166}
+body #callStop.call-stop-busy{background:#c81e3c;border-color:#ff8a9c}
+body #callStop.call-stop-stopped{background:#ff4d6a;border-color:#ff4d6a}
+body #callMinimize svg{width:var(--max-icon-size);height:var(--max-icon-size)}

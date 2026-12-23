@@ -29,4 +29,13 @@ class TestOperatorModel(unittest.TestCase):
    p=server.OperatorModelPreference(ws+'/model.json',lambda:CAT)
    with mock.patch.object(server.gemini_live,'save_model',side_effect=AssertionError('voice changed')),mock.patch.object(server.gemini_live,'save_voice',side_effect=AssertionError('voice changed')):
     p.select({'providerID':'two','id':'b'});self.assertEqual(p.selected()['id'],'b')
+ def test_provider_failures_are_explicit_and_do_not_claim_quota_for_other_errors(self):
+  model={'providerID':'two','id':'b','variant':'high'}
+  for failure in ({"message":"insufficient_quota"},{"statusCode":429},{"statusCode":402}):
+   result=server.operator_model_failure(model,failure)
+   self.assertIn("two/b (high)",result)
+   self.assertIn("quota",result)
+   self.assertIn("No fallback",result)
+  self.assertIn("authenticate",server.operator_model_failure(model,{"statusCode":401}))
+  self.assertIsNone(server.operator_model_failure(model,{"message":"Computer input timed out"}))
 if __name__=='__main__':unittest.main()

@@ -61,7 +61,7 @@ window.addEventListener("max:live-event",e=>{
  const d=e.detail||{};
  if(!["coding","task"].includes(d.kind)||!d.task?.id)return;
  const w=d.task,id="worker-"+w.id;let c=workers.get(id);
- if(!c){c=make(id,w.objective||w.title||w.label||"Computer task",w.kind==="operator"?"operator":"coding");workers.set(id,c);put(c,"Delegating to OpenCode","queued","Delegating the requested task to OpenCode.");}
+ if(!c){c=make(id,w.objective||w.title||w.label||"Computer task",w.kind==="operator"?"operator":"coding");workers.set(id,c);put(c,"Delegating to OpenCode","queued",w.model?.providerID&&w.model?.id?"Operator: "+w.model.providerID+"/"+w.model.id+(w.model.variant?" · "+w.model.variant:""):"Delegating the requested task to OpenCode.");}
  if(w.status==="completed"){complete(c,"completed");return;}
  if(w.status==="cancelled"||w.status==="paused"){if(w.status==="paused")put(c,"Paused","waiting","Task paused.");else complete(c,"stopped",w.error);return;}
  if(w.status==="failed"){complete(c,"failed",w.error||"Operator task failed.");return;}
@@ -80,7 +80,7 @@ window.addEventListener("max:desktop-activity",e=>{desktop=e.detail||desktop;});
 window.addEventListener("max:live-event",e=>{const d=e.detail||{};if(d.kind==="sent"||d.kind==="user")livePhase="Waiting for Max response";else if(d.kind==="assistant")livePhase="Generating response";else if(d.kind==="tool")livePhase=d.status==="running"?"Executing "+phase(d.name).toLowerCase():"Waiting for operator response";else if(d.kind==="error")livePhase="Response failed";else if(d.kind==="done")livePhase="Waiting for Max response";});
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function updateCard(node,c){
- const give=node.querySelector(".max-task-give");give.hidden=!(c.needsControl&&held&&window.MaxDesktopControl);
+ const give=node.querySelector(".max-task-give");give.hidden=true;
  node.dataset.state=c.status;node.querySelector(".max-task-title").textContent=c.stage;
  const subject=node.querySelector(".max-task-objective");if(subject.textContent!==c.objective)subject.textContent=c.objective||"Operator task";
  const steps=node.querySelector(".max-task-steps");const sig=JSON.stringify(c.steps);if(steps.dataset.sig!==sig){steps.replaceChildren(...c.steps.map(x=>el("li","",x)));steps.dataset.sig=sig;}

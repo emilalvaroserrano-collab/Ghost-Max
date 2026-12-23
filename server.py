@@ -980,6 +980,28 @@ class OperatorModelPreference:
 OPERATOR_MODELS = OperatorModelPreference(os.path.join(DATA_DIR, "operator-model.json"), lambda: models_payload_cached())
 
 
+def operator_model_label(model):
+    model = model or {}
+    label = str(model.get("providerID") or "unknown") + "/" + str(model.get("id") or "unknown")
+    return label + (" (" + str(model["variant"]) + ")" if model.get("variant") else "")
+
+
+def operator_model_failure(model, error):
+    """Use actual provider errors, never invent quota depletion or silently switch."""
+    if not error:
+        return None
+    text = json.dumps(error, default=str) if isinstance(error, (dict, list)) else str(error)
+    low = text.lower()
+    label = operator_model_label(model)
+    if re.search(r'(?:statuscode|status_code|status|code)["\s:]+(?:402|429)\b',low) or any(v in low for v in ("insufficient_quota", "quota exceeded", "quota exhaustion", "out of credits", "credit balance", "billing limit", "payment required", "resource_exhausted", "insufficient credits", "usage limit", "rate limit", "rate_limit", "too many requests", "statuscode\":429", "status code 429", "http 429")):
+        return f"Selected operator {label} reached a provider quota, credit or rate limit. Choose another operator model or check the provider limits, then retry. No fallback was used."
+    if re.search(r'(?:statuscode|status_code|status|code)["\s:]+401\b',low) or any(v in low for v in ("authentication failed", "unauthenticated", "unauthorized", "invalid api key", "invalid_api_key", "authenticationerror", "providerautherror", "invalid_grant", "invalid token", "token expired", "status code 401", "http 401", "statuscode\":401")):
+        return f"Selected operator {label} could not authenticate with its provider. Reconnect that provider or choose another model, then retry. No fallback was used."
+    if any(v in low for v in ("model not found", "model_not_found", "model is not available", "model unavailable", "selected operator model is not available", "unsupported model")):
+        return f"Selected operator {label} is not available to its provider. Choose another operator model, then retry. No fallback was used."
+    return None
+
+
 class CodingWorker:
     """Structured OpenCode coding jobs. Reuses the server's OpenCode session/message/event/
     interrupt code. The workspace is restricted to Ghost-Max. Read-only uses OpenCode's `plan`
@@ -1074,6 +1096,18 @@ class CodingWorker:
             raise CodingError("OpenCode did not return a session id")
         return sid
 
+    def _verify_session_model(self, sid, expected):
+        if not expected:
+            return
+        # Production API returns the acknowledged session model. Test-injected
+        # workers may be isolated from the live OpenCode service.
+        if self._oc is not oc_request:
+            return
+        result=self._oc("GET","/api/session/"+urllib.parse.quote(sid,safe=""),timeout=10)
+        actual=(result.get("data") or {}).get("model") or {}
+        def ref(m):return (m.get("providerID"),m.get("id") or m.get("modelID"), m.get("variant") or None)
+        if ref(actual)!=ref(expected):
+            raise CodingError("OpenCode session model mismatch: expected "+operator_model_label(expected)+". Task withheld; choose the model again.")
     @staticmethod
     def _prompt_text(workspace, objective, mode):
         if mode == "read-only":
@@ -1173,17 +1207,19 @@ class CodingWorker:
             self.tasks[tid] = task
             self.order.append(tid)
             self._prune()
+        if selected_model:self._add_progress(task,{"type":"operator_model","text":"Selected OpenCode operator: "+operator_model_label(selected_model)})
         prompt = self._prompt_text(ws, objective, mode) + max_personalization.voice_guidance()
         if self._visible_viewer:
-            view = self._visible_viewer(ws, session_id, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()))
+            view = self._visible_viewer(ws, session_id, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()), model=selected_model)
             self._add_progress(task, {"type":"terminal_view","text":"OpenCode Terminal viewer: "+view.get("state","unknown")})
         try:
+            self._verify_session_model(session_id,selected_model)
             self._oc("POST", "/api/session/%s/prompt" % urllib.parse.quote(session_id, safe=""),
                      {"text": prompt}, timeout=30)
         except Exception as exc:
             with self.lock:
                 task["status"] = "failed"
-                task["error"] = "OpenCode did not accept the coding prompt: %s" % str(exc)[:400]
+                task["error"] = operator_model_failure(task.get("model"),exc) or "OpenCode did not accept the coding prompt: %s" % str(exc)[:400]
                 task["finished"] = time.time()
                 task["elapsed_s"] = round(task["finished"] - task["started"], 3)
             if action_id and self.actions:
@@ -1287,6 +1323,11 @@ class CodingWorker:
         kind = ev.get("type") or ev.get("event") or ""
         if not kind or "session." not in kind:
             return
+        if kind == "session.execution.failed":
+            failure = operator_model_failure(task.get("model"), data.get("error"))
+            if failure:
+                self._finish(task, "failed", error=failure)
+                return
         text = data.get("text") or data.get("name") or data.get("tool") or data.get("summary") or ""
         if kind.startswith("session.tool.input."):text=data.get("name") or data.get("tool") or "Preparing tool input"
         if isinstance(text, dict):
@@ -1311,6 +1352,7 @@ class CodingWorker:
             self._add_progress(task, {"type": "poll_error", "text": str(exc)[:200]})
             return False
         final_outcome = None
+        final_error = None
         latest_text = task.get("result") or ""
         for m in msgs or []:
             if not isinstance(m, dict):
@@ -1327,6 +1369,10 @@ class CodingWorker:
                 continue
             t = m.get("type")
             if t == "assistant":
+                failure = operator_model_failure(task.get("model"), m.get("error"))
+                if failure:
+                    self._finish(task,"failed",error=failure)
+                    return True
                 text = self._content_text(m)
                 if text:
                     latest_text = text
@@ -1345,6 +1391,7 @@ class CodingWorker:
                         msg_sig[mid] = sig
             elif t == "idle":
                 final_outcome = m.get("outcome") or "succeeded"
+                final_error = m.get("error")
                 if mid:
                     seen_ids.add(mid)
             elif mid:
@@ -1364,7 +1411,7 @@ class CodingWorker:
                 self._finish(task, "completed", result=latest_text)
             else:
                 self._finish(task, "failed", result=latest_text,
-                             error="OpenCode outcome: %s" % final_outcome)
+                             error=operator_model_failure(task.get("model"),final_error) or "OpenCode outcome: %s" % final_outcome)
             return True
         return False
 
@@ -1480,18 +1527,20 @@ class OperatorWorker(CodingWorker):
                 t["session_id"]=sid
                 if t["cancel"]: self._interrupt(t); return
                 t["status"]="running"
+            self._add_progress(t,{"type":"operator_model","text":"Selected OpenCode operator: "+operator_model_label(model)})
             prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
             prompt += "\nPlan the user's full sequence before acting. Skip repetitive narration between tool calls; the response stream already shows actual tool progress. Act, verify, then give a concise result. For each step, perform the shortest normal visible UI action, then verify its result. Do not endlessly scroll or re-read the same screen. If the target is missing, open/focus it once, inspect fresh window geometry, and choose a different verified method. Finder: when the user asks for Desktop, use open_app with app Finder and target ~/Desktop to make a real Finder window; confirm Desktop, then use Command+Shift+N (new folder), type the exact name and Return, and verify it exists. Use Command+T for a requested new Chrome tab, navigate to the actual requested webpage, locate the page search box with fresh OCR/AX, and type the query. TextEdit: Command+N, Shift+Command+T for plain text, progressive typing, Command+S and the save dialog; verify the actual file in Finder. When the objective explicitly asks to save a PNG screenshot, use ghost_task_save_screenshot on the verified report window and exact requested Desktop folder/file, then verify both files visibly. Cropped screenshot coordinates are local to the image: add its reported region origin; OCR center coordinates are already global screen points. Do not mark a multi-step task complete until the requested final artifact and final verification are observed. Report a precise partial result if blocked. If focus changes, never click coordinates from the previous app; re-focus and re-observe only while you own control. Respect Take Control and Stop at all times.\n"
             prompt += max_personalization.voice_guidance()
             if self._visible_viewer:
-                view = self._visible_viewer(LOCATION, sid, front=False)
+                view = self._visible_viewer(LOCATION, sid, front=False, model=t["model"])
                 self._add_progress(t, {"type":"terminal_view","text":"OpenCode Terminal viewer: "+view.get("state","unknown")})
             if t["cancel"]: self._interrupt(t); return
+            self._verify_session_model(sid,model)
             self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
             if t["cancel"]: self._interrupt(t); return
             self._run(t)
         except Exception as e:
-            self._finish(t,"failed",error="Operator worker failed: "+str(e)[:300])
+            self._finish(t,"failed",error=operator_model_failure(t.get("model"),e) or "Operator worker failed: "+str(e)[:300])
             self._interrupt(t)
     @staticmethod
     def _requested_files(objective,home=None):
@@ -1620,13 +1669,15 @@ class ConnectorWorker(CodingWorker):
                 if t["cancel"]:return
                 t["status"]="running"
             if self._visible_viewer:
-                v=self._visible_viewer(LOCATION,sid,front=not OPERATOR.busy())
+                v=self._visible_viewer(LOCATION,sid,front=not OPERATOR.busy(),model=t["model"])
                 self._add_progress(t,{"type":"terminal_view","text":"OpenCode Terminal: "+v.get("state","unknown")})
             if t["cancel"]:return
+            self._add_progress(t,{"type":"operator_model","text":"Selected OpenCode operator: "+operator_model_label(t["model"])})
             prompt="Explicit selected connector: max-"+t["plugin"]+". Use its actual MCP tools for the following user objective; no other connector, desktop or shell. Only act within the requested scope and provider consent. Verify the tool response. Objective: "+t["objective"]
+            self._verify_session_model(sid,t["model"])
             self._oc("POST","/api/session/"+urllib.parse.quote(sid,safe="")+"/prompt",{"text":prompt},timeout=30)
             self._run(t)
-        except Exception as e:self._finish(t,"failed",error=str(e)[:300])
+        except Exception as e:self._finish(t,"failed",error=operator_model_failure(t.get("model"),e) or str(e)[:300])
     def _finish(self,t,status,**kw):
         if status=="completed":
             try:t["evidence"]=plugin_routing.verified_calls(t["plugin"],self._get_messages(t["session_id"]))
@@ -2167,7 +2218,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_live_models()
             if path == "/api/take-control":
                 import control_hold
-                return self.send_json(200,{"ok":True,"held":control_hold.held()})
+                return self.send_json(200,{"ok":True,"held":control_hold.held(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
             if path == "/api/safety":
                 st = SAFETY.status()
                 busy = st["automation_active"] or gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()
@@ -2473,19 +2524,23 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/start-opencode":
                 return self.api_start_opencode()
             if path == "/api/take-control":
-                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1": raise ApiError(403,"Use Take Control on your Mac.")
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                # Only the password-authenticated Cloudflare gateway may forward remote handoffs.
+                if remote and (self.headers.get("X-Max-Public-Gateway")!="1" or self.headers.get("Origin")!="http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):
+                    raise ApiError(403,"Open the authenticated Max interface to transfer control.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
                 import control_hold
                 body=self.read_json(); action=body.get("action")
                 if action=="take":
                     control_hold.set_held(True)
+                    # Freeze foreground input only; do not cancel the running operator/CLI job.
                     try:mcp_ghost.abort_input("user took control")
                     except Exception:pass
-                    gemini_live.TASKS.cancel("all",reason="user took control")
-                    RUNNER.cancel_all();ACTIONS.deny_pending(by="user took control")
                 elif action=="give":
+                    if SAFETY.stopped():raise ApiError(409,"Emergency Stop is active. Resume Max in the header first. Cancelled tasks will not restart.")
                     control_hold.set_held(False)
                 else:raise ApiError(400,"Unknown control action")
-                return self.send_json(200,{"ok":True,"held":control_hold.held()})
+                return self.send_json(200,{"ok":True,"held":control_hold.held(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
             if path == "/api/safety/stop":
                 # Always allowed (local and remote): stopping is never gated.
                 body = self.read_json()
@@ -2879,8 +2934,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "sessionID is required")
         if not isinstance(text, str) or not text.strip():
             raise ApiError(400, "text is required")
+        try: model=OPERATOR_MODELS.selected()
+        except CodingError as e: raise ApiError(400,str(e))
+        oc_request("POST","/api/session/"+urllib.parse.quote(sid,safe="")+"/model",{"model":model},timeout=15)
+        actual=session_info(sid) or {}
+        if actual.get("model") != model:
+            raise ApiError(409,"OpenCode session model did not match selected operator "+operator_model_label(model)+". Task withheld.")
         prompt = text + chat_context(sid) + max_personalization.voice_guidance()
-        view = visible_terminal.show_session(LOCATION, sid, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()))
+        view = visible_terminal.show_session(LOCATION, sid, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()),model=model)
         log("OpenCode Terminal viewer: "+view.get("state","unknown"))
         res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
                          {"text": prompt}, timeout=60)

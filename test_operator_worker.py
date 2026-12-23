@@ -20,8 +20,9 @@ CODING_AGENTS={"read-only":"plan","edit":"build"}
 CODING_POLL_S=.01
 CODING_TIMEOUT_S=1
 log=lambda _ : None
+oc_request=lambda *a,**k: {}
 tree=ast.parse(Path("server.py").read_text())
-compiled=ast.Module(body=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name in ("CodingWorker","OperatorWorker")],type_ignores=[])
+compiled=ast.Module(body=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.FunctionDef)) and n.name in ("CodingWorker","OperatorWorker","operator_model_label","operator_model_failure")],type_ignores=[])
 exec(compile(compiled,"server.py","exec"))
 
 class Tests(unittest.TestCase):

@@ -1,1 +1,26 @@
-(()=>{"use strict";if(!["localhost","127.0.0.1"].includes(location.hostname))return;const footer=document.querySelector('.composer-wrap');if(!footer)return;const slot=document.createElement('div');slot.className='max-control-slot';footer.prepend(slot);const btn=document.createElement('button');btn.type='button';btn.id='maxTakeControl';btn.textContent='Take control';btn.title='Pause desktop input and let you operate the Mac; coding tasks continue';btn.className='max-control-button';slot.append(btn);let held=false,ready=false,desktopBusy=false;btn.hidden=true;function visibility(){const running=desktopBusy||!!window.MaxApp?.taskSnapshot?.().busy;btn.hidden=!ready||held||!running;btn.classList.toggle('max-control-running',ready&&running&&!held);slot.classList.toggle('max-control-visible',!btn.hidden);};window.addEventListener('max:desktop-activity',e=>{desktopBusy=!!e.detail?.busy&&!e.detail?.stopped;visibility()});window.addEventListener('max:busy-changed',visibility);async function api(action){const r=await fetch('/api/take-control',action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}:{cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||'Take control unavailable');ready=true;held=!!d.held;window.dispatchEvent(new CustomEvent('max:control-held',{detail:{held}}));visibility();btn.textContent=held?'Give Max control':'Take control';btn.setAttribute('aria-pressed',String(held));btn.classList.toggle('max-control-held',held);btn.title=held?'Desktop input paused. Click to allow newly requested Max actions.':'Stop desktop input; coding work can continue independently.';return d}window.MaxDesktopControl={held:()=>held,give:async()=>{if(!ready||!held)return false;await api('give');return true;}};btn.disabled=true;api().then(()=>btn.disabled=false).catch(()=>btn.hidden=true);btn.onclick=async()=>{if(!ready)return;btn.disabled=true;try{await api(held?'give':'take')}catch(e){alert(e.message)}finally{btn.disabled=false}};setInterval(()=>{if(!document.hidden&&!btn.disabled)api().catch(()=>{})},2000)})();
+(()=>{"use strict";
+const footer=document.querySelector(".composer-wrap");if(!footer)return;
+const slot=document.createElement("div");slot.className="max-control-slot";footer.prepend(slot);
+const btn=document.createElement("button");btn.type="button";btn.id="maxTakeControl";btn.className="max-control-button";btn.hidden=true;slot.append(btn);
+let held=false,ready=false,operator=false,stopped=false,pending=false;
+function render(){
+ btn.hidden=!ready||stopped||(!operator&&!held);
+ btn.textContent=held?"Give Back Control":"Take Control";
+ btn.setAttribute("aria-pressed",String(held));
+ btn.classList.toggle("max-control-running",ready&&operator&&!held&&!stopped);
+ btn.classList.toggle("max-control-held",held);slot.classList.toggle("max-control-visible",!btn.hidden);
+ btn.title=held?"Return mouse and keyboard to Max. Background work was not cancelled.":"Pause Max desktop input; independent background work continues.";
+}
+async function api(action){
+ if(pending&&!action)return;const r=await fetch("/api/take-control",action?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})}:{cache:"no-store"});
+ const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"Take control unavailable");
+ ready=true;held=!!d.held;operator=!!d.operator_active;stopped=!!d.stopped;
+ window.dispatchEvent(new CustomEvent("max:control-held",{detail:{held}}));render();return d;
+}
+async function transfer(action){if(!ready||pending)return false;pending=true;btn.disabled=true;try{await api(action);return true}finally{pending=false;btn.disabled=false}}
+window.MaxDesktopControl={held:()=>held,give:()=>transfer("give")};
+btn.onclick=async()=>{try{await transfer(held?"give":"take")}catch(e){alert(e.message)}};
+window.addEventListener("max:desktop-activity",e=>{if(e.detail?.stopped){stopped=true;render()}if(!pending)api().catch(()=>{})});
+window.addEventListener("max:live-event",e=>{if(e.detail?.task?.kind==="operator"&&!pending)api().catch(()=>{})});
+api().catch(()=>{});setInterval(()=>{if(!document.hidden&&!pending)api().catch(()=>{})},1800);
+})();

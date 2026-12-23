@@ -15,7 +15,7 @@ _LOCK = threading.Lock()
 _RECENT = {}
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{1,160}$")
 
-def terminal_command(workspace, session_id, binary=None):
+def terminal_command(workspace, session_id, binary=None, model=None):
     if not isinstance(session_id, str) or not _SESSION.fullmatch(session_id):
         raise ValueError("invalid OpenCode session ID")
     workspace = os.path.realpath(os.path.expanduser(workspace))
@@ -24,8 +24,15 @@ def terminal_command(workspace, session_id, binary=None):
     binary = str(binary or Path.home()/".opencode/bin/opencode")
     if not os.path.isfile(binary):
         raise ValueError("OpenCode CLI is unavailable")
-    return "cd " + shlex.quote(workspace) + " && exec " + " ".join(
+    command = "cd " + shlex.quote(workspace) + " && exec " + " ".join(
         shlex.quote(x) for x in [binary, "mini", "--session", session_id, "--replay"])
+    if model:
+        # The already-created service session carries the exact provider/model/variant.
+        # The attached viewer must NOT overwrite it with a CLI default or duplicate prompt.
+        label = str(model["providerID"]) + "/" + str(model["id"])
+        if model.get("variant"): label += " (" + str(model["variant"]) + ")"
+        command = "printf '%s\n' " + shlex.quote("Max selected OpenCode operator: " + label) + "\n" + command
+    return command
 
 def _already_visible(session_id, binary):
     try:
@@ -36,12 +43,12 @@ def _already_visible(session_id, binary):
     except (OSError,subprocess.SubprocessError):
         return False
 
-def show_session(workspace, session_id, *, front=True, binary=None, root=None):
+def show_session(workspace, session_id, *, front=True, binary=None, root=None, model=None):
     if os.environ.get("MAX_VISIBLE_TERMINAL","1") == "0":
         return {"ok":True,"state":"disabled"}
     binary = str(binary or Path.home()/".opencode/bin/opencode")
     try:
-        command = terminal_command(workspace, session_id,binary)
+        command = terminal_command(workspace, session_id,binary,model)
         # Never seize the shared pointer/keyboard when the user or Ghost owns it.
         import control_hold
         if control_hold.held() or control_hold.foreground_active():
