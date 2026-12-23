@@ -48,8 +48,35 @@ function field(title,control){const l=node("label",title,"max-plugin-field");l.a
 function input(placeholder,type="text"){const i=document.createElement("input");i.type=type;i.placeholder=placeholder;i.autocomplete="off";return i}
 function button(text,fn,primary=true){const b=node("button",text,primary?"max-plugin-primary":"max-plugin-secondary");b.type="button";b.onclick=fn;return b}
 function say(text,error=false){const n=$("maxPluginActionNotice");if(n){n.textContent=text;n.dataset.error=String(error)}}
-function refreshStatus(d){if(!chosen||d.id!==chosen.id)return;info=d;states[d.id]=d.status;const s=$("maxPluginState");if(s){s.textContent=stateNames[d.status]||"Status unavailable";s.classList.toggle("connected",d.status==="connected")}const a=$("maxPluginAuthBox");if(a&&d.auth){const auth=d.auth;const prior=a.dataset.authState||"";const key=[auth.state,auth.url||"",d.status].join("|");if(prior!==key){a.dataset.authState=key;a.replaceChildren();if(auth.state==="pending"){a.append(node("p","Complete provider sign-in. If the browser opens on the Mac, you can authorize there."));if(auth.url){let url;try{url=new URL(auth.url)}catch(_){}if(url?.protocol==="https:"){const link=node("a","Continue to "+url.hostname+" ↗","max-plugin-primary");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";a.append(link);const cb=input("Paste callback URL","password");a.append(field("If your phone cannot reach the local callback",cb),button("Complete sign-in",()=>action("callback",{callback:cb.value}).then(()=>{cb.value=""})));}}a.append(button("Cancel sign-in",()=>action("cancel"),false))}else if(d.status==="connected"){a.append(node("p","OpenCode confirms this connector is connected."))}else if(auth.state==="failed"||auth.state==="expired"){a.append(node("p","Sign-in did not complete. Try again."));}else if(auth.state==="finished"){a.append(node("p","Checking OpenCode connection status…"))}}}}
-async function action(kind,extra={}){if(busy||!chosen)return;const tag=version,id=chosen.id;busy=true;const buttons=[...detail.querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);say("Working with OpenCode…");try{const d=await api("/action",{id,action:kind,confirmed:true,...extra});if(tag!==version)return;info=d;refreshStatus(d);if(kind==="configure"||kind==="disconnect"||kind==="reconnect"||kind==="forget"){draw(d);say(kind==="configure"?"Connector configured. Sign in if required.":"Updated OpenCode connection.");}else say(kind==="authorize"?"Authorization started. Complete provider sign-in.":kind==="callback"?"Checking authorization…":"Updated.");render()}catch(e){if(tag===version)say(e.message,true)}finally{if(tag===version){busy=false;buttons.forEach(b=>b.disabled=false)}}}
+function refreshStatus(d){
+ if(!chosen||d.id!==chosen.id)return;
+ info=d;states[d.id]=d.status;
+ const s=$("maxPluginState");if(s){s.textContent=stateNames[d.status]||"Status unavailable";s.classList.toggle("connected",d.status==="connected")}
+ const initial=$("maxPluginSignIn");if(initial)initial.hidden=d.auth?.state==="pending"||d.status==="connected";
+ const a=$("maxPluginAuthBox");if(!a)return;
+ if(!d.auth){a.replaceChildren();return}
+ const auth=d.auth,prior=a.dataset.authState||"",key=[auth.state,auth.url||"",auth.submitted||false,d.status].join("|");
+ if(prior===key)return;
+ a.dataset.authState=key;a.replaceChildren();
+ if(d.status==="connected"){a.append(node("p","OpenCode confirms this connector is connected."));return}
+ if(auth.state==="pending"){
+  if(auth.submitted){a.append(node("p","Authorization returned to the Mac. Verifying OpenCode connection…"));a.append(button("Restart sign-in",()=>action("restart"),false));return}
+  if(auth.url){
+   let url;try{url=new URL(auth.url)}catch(_){}
+   if(url?.protocol==="https:"){
+    a.append(node("p","1. Open the official provider sign-in and approve access."));
+    const link=node("a","Continue to "+url.hostname+" ↗","max-plugin-primary");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";a.append(link);
+    a.append(node("p","2. On your phone, the local callback page may show “site can’t be reached.” That is expected. Copy the full address from the browser’s address bar and paste it below."));
+    const expected=url.searchParams.get("redirect_uri");if(expected)a.append(node("code",expected+"?code=…&state=…"));
+    const cb=input("Paste full callback URL","text");cb.autocapitalize="off";cb.spellcheck=false;cb.inputMode="url";cb.autocomplete="off";
+    a.append(field("Callback address",cb),button("Complete sign-in",async()=>{if(await action("callback",{callback:cb.value.trim()}))cb.value=""}));
+   }
+  }else a.append(node("p","Waiting for the provider authorization link. If OpenCode opens the Mac browser, you can sign in there."));
+  a.append(button("Restart sign-in",()=>action("restart"),false),button("Cancel sign-in",()=>action("cancel"),false));
+ }else if(auth.state==="failed"||auth.state==="expired"||auth.state==="cancelled"){a.append(node("p","Sign-in did not complete. Start a fresh attempt."),button("Restart sign-in",()=>action("restart")))}
+ else if(auth.state==="finished"){a.append(node("p","Authorization returned. Waiting for OpenCode to verify the connection."),button("Restart sign-in",()=>action("restart"),false))}
+}
+async function action(kind,extra={}){if(busy||!chosen)return false;const tag=version,id=chosen.id;busy=true;const buttons=[...detail.querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);say("Working with OpenCode…");try{const d=await api("/action",{id,action:kind,confirmed:true,...extra});if(tag!==version)return;info=d;refreshStatus(d);if(kind==="configure"||kind==="disconnect"||kind==="reconnect"||kind==="forget"){draw(d);say(kind==="configure"?"Connector configured. Sign in if required.":"Updated OpenCode connection.");}else say(kind==="authorize"||kind==="restart"?"Authorization started. Complete provider sign-in.":kind==="callback"?"Checking authorization…":"Updated.");render();return true}catch(e){if(tag===version)say(e.message,true);return false}finally{if(tag===version){busy=false;buttons.forEach(b=>b.disabled=false)}}}
 function draw(d){if(!chosen)return;const e=chosen;detail.replaceChildren();const hero=node("div","","max-plugin-detail-hero");hero.append(icon(e),node("h2",e.name),node("p",e.description));const status=node("span",stateNames[d?.status||states[e.id]||"unknown"]||"Status unavailable","max-plugin-state");status.id="maxPluginState";hero.append(status);detail.append(hero);
  const card=node("div","","max-plugin-detail-card");card.append(node("h3","Connect to Max"));const hint=node("p","Connect your own account through OpenCode. Provider consent controls the access actually granted.");card.append(hint);
  const msg=node("p","","max-plugin-action-notice");msg.id="maxPluginActionNotice";msg.setAttribute("role","status");
@@ -59,7 +86,7 @@ function draw(d){if(!chosen)return;const e=chosen;detail.replaceChildren();const
  if(d.mode==="client"){client=input("OAuth client ID");secret=input("OAuth client secret","password");card.append(node("p","Create an OAuth app with this provider first. Register this redirect URL exactly, then enter its client credentials."));const uri=node("code",d.redirect_uri);card.append(uri,button("Copy redirect URL",async()=>{try{await navigator.clipboard.writeText(d.redirect_uri);say("Copied callback URL.")}catch(_){say("Select the URL above to copy it.")}},false),field("Client ID",client),field("Client secret",secret))}
  card.append(button("Connect "+e.name,async()=>{if(d.mode==="client"&&(!client.value.trim()||!secret.value.trim())){say("Enter the provider client ID and secret first.",true);return}const data={access:sel.value};if(client){data.clientID=client.value.trim();data.clientSecret=secret.value}await action("configure",data);if(secret)secret.value=""}));}
  else {const access=d.choices.find(c=>c.id===d.access);card.append(node("p",access?"Requested access: "+access.label:"Access is governed by provider authorization."));if(d.status==="connected"){card.append(button("Disconnect",async()=>{if(confirm("Disable this connector in Max?"))await action("disconnect")},false))}
- else if(d.status==="disabled"){card.append(button("Reconnect",()=>action("reconnect")))}else if(d.mode!=="public"){card.append(button("Sign in with "+e.name,()=>action("authorize")))}else card.append(button("Reconnect",()=>action("reconnect")));
+ else if(d.status==="disabled"){card.append(button("Reconnect",()=>action("reconnect")))}else if(d.mode!=="public"){const sign=button("Sign in with "+e.name,()=>action("authorize"));sign.id="maxPluginSignIn";sign.hidden=d.auth?.state==="pending";card.append(sign)}else card.append(button("Reconnect",()=>action("reconnect")));
  if(d.mode!=="public"&&d.mode!=="local-oauth")card.append(button("Remove authorization / change access",async()=>{if(confirm("Remove the stored OpenCode authorization and configuration? You will need to sign in again."))await action("forget")},false));}
  if(e.docs){const a=node("a","Official setup guide ↗");a.href=e.docs;a.target="_blank";a.rel="noopener noreferrer";card.append(a)}
  const authBox=node("div","","max-plugin-auth-box");authBox.id="maxPluginAuthBox";card.append(authBox,msg);detail.append(card);if(d)refreshStatus(d)}

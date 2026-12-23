@@ -79,3 +79,5 @@
 @media(max-width:350px){#maxPluginContent{padding-inline:12px}.max-plugin-search-dock{padding-inline:12px}.max-installed-strip{gap:10px;padding-inline:12px}.max-installed-icon{flex-basis:32px;width:32px;height:32px}.max-plugin-group .max-plugin-row{gap:9px;padding:12px 10px}}
 
 .max-plugin-browse-all{padding:14px;border:1px solid #ffffff13;border-radius:16px;background:#211e1c;font-size:15px;text-align:center;color:#e3c0a8}
+
+#maxPluginSignIn[hidden]{display:none!important}.max-plugin-auth-box code{font-size:10px;overflow-wrap:anywhere;word-break:break-all}.max-plugin-auth-box p{line-height:1.5}
