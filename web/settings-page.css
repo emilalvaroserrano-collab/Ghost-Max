@@ -31,7 +31,10 @@
 .max-settings-page .settings-row-main{display:flex;flex-direction:column;gap:3px}
 .max-settings-page .settings-mode{display:flex;gap:6px;flex-wrap:wrap}.max-settings-page .seg-btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
 .max-settings-page .settings-field{display:flex;flex-direction:column;gap:5px;font-size:12px}
-@media(min-width:761px) and (hover:hover){#sidebar.max-sidebar-clean .brand #maxVoiceSelect,#sidebar.max-sidebar-clean .brand #maxVoiceStatus{display:none}}
+/* Keep the real voice picker in the sidebar header at every width. */
+#sidebar.max-sidebar-clean .brand #maxVoiceSelect{display:block;flex:0 1 92px;width:92px;min-width:70px;max-width:44%;margin-left:auto}
+#sidebar.max-sidebar-clean .brand .brand-text{min-width:0;flex:1 1 auto}
+@media(max-width:760px){#sidebar.max-sidebar-clean .brand #maxVoiceSelect{flex-basis:105px;width:105px}}
 @media(max-width:760px){.max-settings-page .sheet-body{padding:12px 13px calc(65px + env(safe-area-inset-bottom))}.max-settings-page .sheet-head{padding:12px 13px}.max-settings-rows{grid-template-columns:1fr}.max-settings-category{padding:12px}#sidebar.max-sidebar-clean .sidebar-save-footer{padding-bottom:env(safe-area-inset-bottom,0px)}}
 #sidebar.max-sidebar-clean .sidebar-save-footer>*{order:0!important}
 #sidebar.max-sidebar-clean #maxSidebarPlugins{order:1!important}
