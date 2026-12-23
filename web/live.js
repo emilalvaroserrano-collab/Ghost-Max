@@ -26,10 +26,12 @@ window.MaxLive = (onEvent) => {
   // Gemini session-resumption handle: a reconnect sends it back so the conversation continues.
   let resumeHandle = null, outRate = 24000, micAt16k = true;
   const playing = new Set();
-  let speakerOn = false;
+  let speakerOn = true;
+  try { speakerOn = localStorage.getItem("ghost.liveSpeaker") !== "0"; } catch (_) {}
   const speaker = $("speaker");
   function setSpeaker(enabled) {
     speakerOn = enabled;
+    try { localStorage.setItem("ghost.liveSpeaker", enabled ? "1" : "0"); } catch (_) {}
     if (!enabled) silence();
     const title = enabled ? "Mute Max" : "Unmute Max";
     const sound = enabled
@@ -52,8 +54,17 @@ window.MaxLive = (onEvent) => {
     notify();
   }
   if (speaker) speaker.onclick = () => setSpeaker(!speakerOn);
-  setSpeaker(false);
-  const status = text => $("liveStatus").textContent = text;
+  setSpeaker(speakerOn);
+  const liveToggle = $("liveToggle");
+  function syncLiveToggle(text="") {
+    if (!liveToggle) return;
+    const state = wanted ? (/connect(ing|ion lost|ion closed)/i.test(text) ? "connecting" : "on") : "off";
+    liveToggle.dataset.state = state;
+    liveToggle.setAttribute("aria-pressed", String(wanted));
+    const title = state === "off" ? "Start live voice" : state === "connecting" ? "Connecting — tap to end" : "End live voice";
+    liveToggle.title = title; liveToggle.setAttribute("aria-label", title);
+  }
+  const status = text => { $("liveStatus").textContent = text; syncLiveToggle(text); };
   let sharing = true;
   try { sharing = localStorage.getItem("ghost.liveScreen") !== "0"; } catch (_) {}
   function showSharing(on) {
@@ -315,7 +326,7 @@ window.MaxLive = (onEvent) => {
       ws.binaryType = "arraybuffer";
       let ready = false;
       const timeout = setTimeout(()=>reject(Error("Gemini connection timed out.")),25000);
-      ws.onopen = () => ws.send(JSON.stringify({key, screen: sharing, ocr: reading, resume: resumeHandle || undefined}));
+      ws.onopen = () => ws.send(JSON.stringify({key, screen: sharing, ocr: reading, resume: resumeHandle || undefined, directConversation:true}));
       let serverError = null;
       ws.onmessage = e => {
         if (ws !== socket) return;
@@ -443,6 +454,7 @@ window.MaxLive = (onEvent) => {
     // A track ending (e.g. the OS took the mic) is not a stop: reacquire it when possible.
     media.getAudioTracks()[0].onended = () => { releaseMic(); if (wanted && micWanted) setTimeout(() => startMic(generation).catch(() => {}), 1500); };
     micWanted = true;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({conversationFocus:true}));
     callVoice = true;
     if (!voiceStartedAt) voiceStartedAt = Date.now();
     voicePhase = "connected";
@@ -453,6 +465,17 @@ window.MaxLive = (onEvent) => {
   }
 
   let opening = false;
+  if (liveToggle) {
+    liveToggle.onclick = async () => {
+      if (wanted) { await stop(); return; }
+      if (opening) return;
+      liveToggle.dataset.state = "connecting";
+      liveToggle.setAttribute("aria-label", "Starting live voice");
+      try { await run(); }
+      finally { if (!wanted) syncLiveToggle(); }
+    };
+  }
+  syncLiveToggle();
   async function run(text) {
     if (opening) return;
     if (!text && stream) return mute();

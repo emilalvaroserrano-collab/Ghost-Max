@@ -36,4 +36,3 @@ with tempfile.TemporaryDirectory(prefix='max-guard-test-') as td:
    m._ghost_task('open_app',{'job':job,'app':'Finder'})
    assert calls[-1][1]['target']=='~/Desktop'
 print('PASS crop OCR, reject outside/stale clicks, scope text click, proof file verified/no-overwrite, Finder Desktop window recovery')
-

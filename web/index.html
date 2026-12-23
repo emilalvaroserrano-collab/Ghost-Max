@@ -43,10 +43,10 @@
     #reply.error{color:#ffb3be}
 
     /* Composer */
-    form{display:flex;align-items:flex-end;gap:8px;background:#130f0d;padding:6px 6px 6px 14px;border-radius:22px;border:1px solid #4a352b}
-    form:focus-within{border-color:#f49b61}
+    main > form{display:flex;align-items:flex-end;gap:8px;background:#130f0d;padding:6px 6px 6px 14px;border-radius:22px;border:1px solid #4a352b}
+    main > form:focus-within{border-color:#f49b61}
     textarea{font:inherit;font-size:16px;line-height:21px;flex:1;min-width:0;field-sizing:content;max-height:115px;resize:none;border:0;background:none;outline:none;color:inherit;padding:8px 0;align-self:center}
-    form button{width:38px;height:38px;min-height:0;padding:0;border-radius:50%}
+    main > form button{width:38px;height:38px;min-height:0;padding:0;border-radius:50%}
     #send{background:#ffb878;color:#241107}
     #micButton.recording{background:#582936;color:#ffb9c4}
 
@@ -104,6 +104,29 @@
   @media (prefers-reduced-motion: reduce) { .max-brand-orb { animation:none; } }
   body.orb-mode #orbButton { animation: orb-breathe 3s ease-in-out infinite; }
   @media (prefers-reduced-motion: reduce) { body.orb-mode #orbButton { animation: none; } }
+
+    /* Compact-only API key dialog: warm, native-looking, accessible actions. */
+    dialog.gx-keydialog:not(.gx-confirm) {
+      width:min(420px,calc(100vw - 28px));max-height:calc(100dvh - 28px);
+      overflow:auto;padding:22px;border-radius:22px;border:1px solid #745042;
+      background:#211611;color:#f8eadf;box-shadow:0 24px 90px #0009;
+    }
+    dialog.gx-keydialog:not(.gx-confirm)::backdrop {background:#080504b5;backdrop-filter:blur(5px);}
+    dialog.gx-keydialog:not(.gx-confirm) form {display:flex;flex-direction:column;gap:12px;padding:0;border:0;background:none;}
+    dialog.gx-keydialog:not(.gx-confirm) h2 {font-size:20px;font-weight:650;letter-spacing:-.035em;margin:0;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-muted {font-size:12px;line-height:1.5;color:#c7ab9d;margin:0;}
+    dialog.gx-keydialog:not(.gx-confirm) input[name="key"] {font-size:16px;min-height:48px;width:100%;padding:12px;background:#100c0a;border:1px solid #66473a;border-radius:12px;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:8px;margin-top:4px;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row .gx-grow {display:none;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row .gx-btn {width:auto;height:auto;min-height:44px;padding:10px 7px;border-radius:11px;font-size:12px;font-weight:650;white-space:normal;line-height:1.2;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row [data-remove] {background:#392025;color:#ffb3bd;border:1px solid #a5575f55;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row [data-cancel] {background:#34251e;color:#ead4c6;border:1px solid #ffffff20;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-row .gx-primary {background:linear-gradient(135deg,#ffb878,#f88cad);color:#25110b;border:0;}
+    dialog.gx-keydialog:not(.gx-confirm) .gx-error:empty {display:none;}
+    .dock .tab {min-height:54px;font-size:10px;gap:5px;}
+    .dock .tab svg {padding:5px 8px;border-radius:11px;}
+    .dock .tab.gx-open-btn {color:#dcc6b8;}
+    .dock .tab.gx-open-btn svg {color:#ffb789;background:#30221c;}
   </style>
 <link rel="stylesheet" href="/pwa-install.css">
 <script defer src="/pwa-install.js"></script>
@@ -131,7 +154,7 @@
     </button>
     <button id="send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
   </form>
-  <div class="meta"><select data-gx-live-model class="gx-model-select" aria-label="Gemini Live model"></select><a href="/operator.html">Full view ↗</a></div>
+  <div class="meta"><select data-gx-live-model class="gx-model-select" aria-label="Orchestrator Model (Gemini Live)"></select><a href="/operator.html">Full view ↗</a></div>
   <nav class="dock" aria-label="Controls">
     <button id="mode" type="button" class="tab" aria-pressed="false" title="Toggle real-time conversation" aria-label="Live conversation">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span class="lbl">Live off</span>
@@ -161,5 +184,6 @@
 <script src="/activity.js"></script>
 <script src="/key.js"></script>
 <script src="/live-model.js"></script>
+<script src="/operator-model.js"></script>
 </body>
 </html>

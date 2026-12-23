@@ -33,4 +33,3 @@ with tempfile.TemporaryDirectory() as td:
   time.sleep(.05)
  assert attempt.public()["state"]=="finished",attempt.public()
  print("PASS: known connector-only configuration; read scope; explicit confirmation; no secret in status; PTY auth link; rejected invalid state; accepted matching callback")
-
