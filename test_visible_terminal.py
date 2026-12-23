@@ -29,9 +29,10 @@ class VisibleTerminalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cli=Path(td)/"opencode";cli.touch()
             cmd=v.terminal_command(td,"ses_123",str(cli),full_tui=True)
-            self.assertIn("attach",cmd)
+            self.assertIn("opencode --session ses_123",cmd)
             self.assertIn("ses_123",cmd)
             self.assertNotIn("--prompt",cmd)
-            self.assertIn("OPENCODE_SERVER_PASSWORD",cmd)
+            self.assertNotIn("OPENCODE_SERVER_PASSWORD",cmd)
+            self.assertNotIn(" mini ",cmd)
 
 if __name__=="__main__":unittest.main()

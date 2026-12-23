@@ -28,15 +28,11 @@ def terminal_command(workspace, session_id, binary=None, model=None, full_tui=Fa
     command = "cd " + shlex.quote(workspace) + " && exec " + " ".join(
         shlex.quote(x) for x in [binary, "mini", "--session", session_id, "--replay"])
     if full_tui:
-        # Read service credentials only inside the local launcher, never in shell
-        # arguments or the printed command. Attach to the exact existing session.
-        code = ("import json,os,sys,pathlib,urllib.parse; "
-                "c=json.loads((pathlib.Path.home()/'.local/state/opencode/service.json').read_text()); "
-                "u=c['url']; assert urllib.parse.urlsplit(u).hostname in ('127.0.0.1','localhost','::1'); "
-                "os.environ['OPENCODE_SERVER_PASSWORD']=c['password']; "
-                "os.environ['OPENCODE_SERVER_USERNAME']='opencode'; "
-                "os.execv(sys.argv[1],[sys.argv[1],'attach',u,'--dir',sys.argv[2],'--session',sys.argv[3]])")
-        command="cd "+shlex.quote(workspace)+" && exec /usr/bin/python3 -c "+shlex.quote(code)+" "+" ".join(shlex.quote(x) for x in (binary,workspace,session_id))
+        # OpenCode v2's default command is the same interactive TUI the user
+        # launches. It resolves the local background service itself. The v1
+        # "attach" command belongs to a different binary and must not be used.
+        command="cd "+shlex.quote(workspace)+" && exec "+" ".join(
+            shlex.quote(x) for x in (binary,"--session",session_id))
     if model:
         # The already-created service session carries the exact provider/model/variant.
         # The attached viewer must NOT overwrite it with a CLI default or duplicate prompt.
@@ -48,7 +44,7 @@ def terminal_command(workspace, session_id, binary=None, model=None, full_tui=Fa
 def _already_visible(session_id, binary):
     try:
         r = subprocess.run(["/bin/ps","-axo","tty=,command="],capture_output=True,text=True,timeout=3)
-        pattern = re.compile(r"\b(?:mini|attach)\b[^\n]*?--session\s+"+re.escape(session_id)+r"(?:\s|$)")
+        pattern = re.compile(r"(?:^|\s)--session\s+"+re.escape(session_id)+r"(?:\s|$)")
         return any(line.strip().startswith("ttys") and binary in line and pattern.search(line)
                    for line in r.stdout.splitlines())
     except (OSError,subprocess.SubprocessError):
@@ -99,7 +95,7 @@ def close_session(session_id,binary=None):
     binary=str(binary or Path.home()/".opencode/bin/opencode")
     try:
         listing=subprocess.run(["/bin/ps","-axo","pid=,tty=,command="],capture_output=True,text=True,timeout=3).stdout
-        pattern=re.compile(r"\b(?:mini|attach)\b[^\n]*?--session\s+"+re.escape(session_id)+r"(?:\s|$)")
+        pattern=re.compile(r"(?:^|\s)--session\s+"+re.escape(session_id)+r"(?:\s|$)")
         closed=False
         for line in listing.splitlines():
             parts=line.split(None,2)
