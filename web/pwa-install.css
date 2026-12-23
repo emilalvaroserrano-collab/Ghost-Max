@@ -1,0 +1,14 @@
+.max-install-dialog{box-sizing:border-box;width:min(400px,calc(100vw - 32px));max-height:calc(100dvh - 24px);padding:21px;border:1px solid #aa694b66;border-radius:24px;background:#211612;color:#f8eae1;box-shadow:0 24px 90px #0009;font:14px/1.5 system-ui,-apple-system,sans-serif;overflow:auto}
+.max-install-dialog::backdrop{background:#08040388;backdrop-filter:blur(3px)}
+.max-install-header{display:flex;align-items:center;gap:13px}
+.max-install-header img{width:52px;height:52px;flex:none;border-radius:13px}
+.max-install-header h2{font-size:20px;line-height:1.2;margin:0;font-weight:650;letter-spacing:-.025em}
+.max-install-header p{margin:5px 0 0;color:#c8afa2;font-size:13px}
+.max-install-note{color:#dac5b8;margin:17px 0}
+.max-install-manual{background:#ffffff09;border:1px solid #ffffff15;border-radius:10px;padding:10px;color:#f7d1b6;font-size:13px}
+.max-install-dialog [hidden]{display:none!important}
+.max-install-actions{display:grid;grid-template-columns:1fr 1.2fr;gap:10px}
+.max-install-actions button,.max-install-menu{min-height:46px!important;width:100%;border-radius:12px;border:1px solid #ffffff22;color:#e6d1c4;background:#34241e;font:600 14px system-ui,-apple-system,sans-serif;padding:9px}
+.max-install-actions button[data-pwa-install]{border:0;background:linear-gradient(125deg,#ffb879,#f78bad);color:#241006}
+.max-install-menu{margin-bottom:8px;min-height:36px!important;font-size:12px;background:none;border-color:#ffffff1a;color:#ffbe97}
+.max-install-menu[hidden]{display:none!important}

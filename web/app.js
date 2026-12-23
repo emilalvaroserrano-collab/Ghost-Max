@@ -1453,7 +1453,7 @@
     $("recordingStop").disabled = !state.recording;
     $("input").placeholder = state.busy
       ? "Max is working… you can draft the next message"
-      : "Tell Max what to do…";
+      : (matchMedia("(min-width:761px) and (hover:hover)").matches ? "Ask anything" : "Tell Max what to do…");
   }
 
   // -----------------------------------------------------------------------

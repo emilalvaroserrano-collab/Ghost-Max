@@ -9,12 +9,25 @@
     loading = true;
     try {
       const data = await (await fetch("/api/live/models")).json();
+      const models = Array.isArray(data.models) ? [...data.models] : [];
+      // Provider supports Live-1 as an alias even if omitted from models.list.
+      // Duplex is an Interactions-only model; it cannot open this Live WebSocket.
+      const extras = [
+        {id:"models/gemini-live-1",name:"gemini-live-1",description:"Verified Gemini Live WebSocket model"},
+        {id:"models/gemini-live-duplex-1",name:"gemini-live-duplex-1 · Interactions API only",description:"Requires an Interactions API integration; unavailable in this Live WebSocket engine",unavailable:true}
+      ];
+      for (const extra of extras) {
+        const index=models.findIndex(m=>m.id===extra.id);
+        if(index<0) models.push(extra);
+        else if(extra.unavailable) models[index]={...models[index],...extra};
+      }
       for (const sel of selects()) {
-        sel.replaceChildren(...data.models.map((m) => {
+        sel.replaceChildren(...models.map((m) => {
           const opt = document.createElement("option");
           opt.value = m.id;
           opt.textContent = m.name + (m.id === data.default ? " (default)" : "");
           opt.title = m.description || m.id;
+          opt.disabled = !!m.unavailable;
           opt.selected = m.id === data.selected;
           return opt;
         }));

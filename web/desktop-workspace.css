@@ -1,0 +1,107 @@
+/* Max desktop workspace — desktop-only, keeps the native mobile UI untouched. */
+.max-desktop-only { display:none }
+@media (min-width:761px) and (hover:hover) {
+  .max-desktop-only { display:revert }
+  body { background:
+    radial-gradient(ellipse at 17% 1%,#6b3517a6 0%,transparent 46%),
+    radial-gradient(ellipse at 91% 18%,#69303e80 0%,transparent 49%),
+    linear-gradient(153deg,#291811 0%,#15100e 42%,#302017 60%,#160f10 83%);
+    --panel-solid:#211611;--panel-2:#302018;--line:#f6c6a315;--line-strong:#f6c6a32e;
+    --muted:#c3a99a;--faint:#a88c7d;--text:#f5e8dd;--accent:#ffac73;
+  }
+  .ambient { opacity:.28;filter:blur(100px) }
+  #app { padding:7px; gap:0; }
+  #sidebar { flex-basis:232px;width:232px;padding:12px 11px 10px;gap:12px;
+    background:linear-gradient(145deg,#20140ed9,#1c1210de 58%,#211610cc);
+    border:1px solid #f0a57b23;border-right:0;border-radius:15px 0 0 15px;
+    box-shadow:inset 0 1px #ffffff09; }
+  .main { border:1px solid #f0a57b2b;border-radius:0 15px 15px 0;overflow:hidden;
+    background:linear-gradient(145deg,#211610e6 0%,#21171285 38%,#38241c69 60%,#1c1214de 100%);
+    box-shadow:inset 0 1px #ffffff0b,0 14px 50px #0006; }
+  .sidebar .brand { padding:4px 5px;gap:8px;min-height:35px }
+  .sidebar .brand-mark,.sidebar .brand-mark img { width:24px;height:24px; }
+  .brand-sub { display:none }
+  .brand-name { font-size:13px;font-weight:600 }
+  .max-voice-select { min-height:28px;font-size:10px;width:80px;min-width:60px;background:#2e1c16;border-radius:8px; }
+  .sidebar-scroll { gap:7px;padding:0 2px; scrollbar-width:thin }
+  .sidebar .new-chat { padding:7px 8px;justify-content:flex-start;border:0;min-height:34px;background:transparent;color:#f5e5d9;border-radius:7px;font-weight:500; }
+  .sidebar .new-chat:hover,.side-action:hover {background:#ecac7814;}
+  .sidebar .side-action { padding:6px 8px;min-height:29px;color:#e4cdbf;font-size:12px;border:0;gap:8px; }
+  .sidebar .side-action svg,.sidebar .new-chat svg { width:15px;height:15px; }
+  .sidebar .side-label { font-size:11px;letter-spacing:0;text-transform:none;color:#b79a89;margin:5px 0; }
+  #sidebar .side-section:has(#modelButton),#sidebarStatus,#sidebar .side-action:not([data-gx-open="routines"]):not([data-gx-open="activity"]),#sidebar .side-foot,#sidebar .side-spacer { display:none }
+  #sidebar.desktop-settings-open .side-section:has(#modelButton),#sidebar.desktop-settings-open #sidebarStatus { display:flex }
+  #sidebar.desktop-settings-open .side-action:not([data-gx-open="routines"]):not([data-gx-open="activity"]),#sidebar.desktop-settings-open .side-foot { display:flex }
+  #sidebar.desktop-settings-open .mobile-history { display:none }
+  .mobile-history { display:flex;gap:6px;margin-top:13px; }
+  .history-search { display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#120c0a40; }
+  .history-search svg { width:14px;height:14px;flex:none;color:var(--muted) }
+  .history-search input { border:0;outline:0;background:none;min-width:0;width:100%;font-size:11px;padding:2px;color:var(--text) }
+  #mobileHistoryList { display:flex;flex-direction:column;gap:1px; }
+  .history-entry { display:grid;grid-template-columns:1fr auto;column-gap:4px;text-align:left;padding:6px 8px;border-radius:7px;color:var(--text);min-width:0; }
+  .history-entry:hover,.history-entry:focus-visible { background:#f2ab7d19; }
+  .history-entry strong { grid-column:1/-1;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .history-entry small,.history-entry time,.history-empty { font-size:9px;color:var(--muted); }
+  .history-entry time { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+  .sidebar-save-footer { border:0;padding:0;display:flex;flex-direction:column;gap:7px; }
+  #desktopSettings { display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;text-align:left;font-size:12px;color:#f5e5d9;background:#edd5c114;border:1px solid #edc2a316;border-radius:7px; }
+  #desktopSettings:hover,#desktopSettings[aria-expanded="true"] { background:#edb58d24; }
+  #sidebar:not(.desktop-settings-open) #maxSaveSettings { display:none }
+  #desktopSettings svg { width:15px;height:15px; }
+  .topbar { flex-basis:44px;height:44px;padding:0 15px;background:#1d130f35;backdrop-filter:none;border-bottom:1px solid #f6c6a30c; }
+  .session-title { font-size:12px;color:#ead8cc;font-weight:500; }
+  .topbar-actions { gap:3px; }
+  .topbar .icon-button { min-width:29px;min-height:29px;width:29px;height:29px;border-radius:7px; }
+  .topbar .icon-button svg { width:15px;height:15px; }
+  .topbar-actions .model-pill { padding:4px 8px;font-size:10px;max-width:140px; }
+  .chat { padding:20px 25px;position:relative; }
+  #welcome { position:absolute;left:50%;top:48%;width:min(90%,500px);margin:0;transform:translate(-50%,-50%);animation:none; }
+  #welcome h1,#welcome>p,#welcome .suggestions,#welcome .welcome-note {display:none !important}
+  #welcome .hero-mark { width:84px;height:84px;margin:0 auto 17px; }
+  #welcome .hero-mark .max-brand-orb { width:100%;height:100%;filter:drop-shadow(0 0 22px #ed8b5a55); }
+  .desktop-hero-title { font-size:21px;line-height:1.3;font-weight:550;letter-spacing:-.025em;margin:0 0 12px;color:#fff0e4; }
+  #desktopModelHero { display:inline-flex;align-items:center;gap:7px;padding:6px 11px;color:#e6c7b4;background:#ba794324;border:1px solid #e1a07425;border-radius:18px;font-size:12px; }
+  #desktopModelHero img {width:17px;height:17px;object-fit:contain}
+  #desktopModelHero:hover { background:#e3a16e35 }
+  .composer-wrap { padding:0 22px 14px;background:linear-gradient(0deg,#1b100da6,transparent); }
+  .composer { max-width:640px;padding:10px 12px 8px;gap:6px;flex-wrap:wrap;align-items:center;border-radius:21px;
+    background:linear-gradient(145deg,#4b2d208c,#3c29268c);
+    border:1px solid #dfa17a55;box-shadow:0 0 18px #eb965b14,inset 0 1px #f0c5a115; }
+  #input { order:-1;flex:1 0 100%;max-width:100%;min-height:30px;padding:3px 2px;font-size:13px }
+  #input::placeholder { color:#bd9b87 }
+  .composer .send-button,.composer .mic-button,.composer .stop-button { width:34px;height:34px;flex-basis:34px;border-radius:50%; }
+  .composer .send-button { margin-left:auto;background:radial-gradient(circle at 30% 25%,#ffce94,#e77f46 70%);box-shadow:0 0 15px #ed955d66;color:#fff;order:1; }
+  .composer .send-button svg { transform:rotate(-90deg); }
+  .composer .mic-button { margin-left:0;order:2; }
+  .composer .stop-button {order:3}
+  #liveBar { max-width:640px;gap:5px;margin-bottom:7px; }
+  #liveBar .gx-model-select {flex:0 1 200px;max-width:200px;font-size:11px;border-radius:9px; }
+  .composer-hint {font-size:10px;color:#aa8b7a}
+  .mobile-history-dialog {width:min(640px,80vw);max-height:76vh;padding:0;overflow:hidden;background:#241711;color:var(--text);border:1px solid var(--line-strong);border-radius:16px}
+  .mobile-history-dialog[open] {display:flex;flex-direction:column}
+  .mobile-history-dialog::backdrop {background:#080503b0}
+  .history-head {display:flex;align-items:center;gap:12px;padding:11px 15px;border-bottom:1px solid var(--line);flex:none}
+  .history-head strong {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .history-head button {font-size:25px;min-width:34px;height:34px}
+  .history-turns {overflow-y:auto;min-height:0;padding:14px;display:flex;flex-direction:column;gap:12px}
+  .history-turn {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:10px;background:var(--panel-2)}
+  .history-turn b {display:block;color:var(--accent);font-size:12px}
+  .history-message-time {display:block;color:var(--muted);font-size:11px;margin-bottom:6px}
+  @media(max-width:900px) { #sidebar{width:204px;flex-basis:204px}.topbar-actions .model-pill{max-width:95px} }
+}
+
+@media (min-width:761px) and (hover:hover) {
+  #sidebar #newChat {order:-40}
+  #sidebar [data-gx-open="routines"]{order:-39}
+  #sidebar [data-gx-open="activity"]{order:-38}
+  #sidebar .side-section:has(#modelButton){order:-37}
+  #sidebar .mobile-history{order:-36}
+  #sidebar .new-chat .max-desktop-only {display:inline}
+  #sidebar .new-chat .max-mobile-copy {display:none}
+  #sidebar #desktopSettings{position:relative}
+  #welcome .hero-mark {filter:drop-shadow(0 0 20px #e88c5944)}
+  #welcome .hero-mark img {clip-path:circle(38%);transform:scale(1.15)}
+  .topbar-title .desktop-title-orb {display:block;width:16px;height:16px}
+  .composer .send-button:enabled {box-shadow:0 0 13px #ed955d66}
+  #sidebar .desktop-nav-text{font-size:12px}
+}

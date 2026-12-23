@@ -1,7 +1,7 @@
 {
   "name": "Max \u2014 Mac Operator",
   "short_name": "Max",
-  "start_url": "/",
+  "start_url": "/operator.html",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
@@ -32,5 +32,6 @@
       "name": "Full view",
       "url": "/operator.html"
     }
-  ]
+  ],
+  "id": "/"
 }

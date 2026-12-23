@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Max">
-  <link rel="manifest" href="/manifest.webmanifest?v=amber-app-2">
+  <link rel="manifest" crossorigin="use-credentials" href="/manifest.webmanifest?v=amber-app-3">
   <link rel="icon" href="/max-app-192.png" type="image/png"><link rel="apple-touch-icon" href="/max-app-192.png">
   <meta name="color-scheme" content="dark">
   <title>Max — Mac Operator</title>
@@ -17,6 +17,9 @@
   <link rel="stylesheet" href="/activity.css">
   <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/mobile.css">
+<link rel="stylesheet" href="/pwa-install.css">
+<script defer src="/pwa-install.js"></script>
+<link rel="stylesheet" href="/desktop-workspace.css?v=2">
 </head>
 <body>
   <div class="ambient ambient-a"></div>
@@ -37,7 +40,7 @@
       <div class="sidebar-scroll">
         <button id="newChat" class="new-chat">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          New session
+          <span class="max-mobile-copy">New session</span><span class="max-desktop-only">New thread</span>
         </button>
 
         <div id="mobileHistory" class="side-section mobile-history" aria-label="Conversation history">
@@ -134,11 +137,13 @@
           <span class="local-dot"></span> Ghost UI
         </div>
       </div>
+    <div class="sidebar-save-footer max-desktop-only"><button id="desktopSettings" class="max-desktop-only" type="button" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3M8 16l-3 3"/></svg><span>Settings</span></button></div>
     </aside>
 
     <main class="main">
       <header class="topbar">
         <div class="topbar-title">
+          <img class="desktop-title-orb max-desktop-only" src="/max-app-192.png" alt="">
           <button id="menuButton" class="icon-button mobile-only" aria-label="Menu" aria-expanded="false" aria-controls="sidebar">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
@@ -192,6 +197,9 @@
           </div>
           <div class="max-mobile-title">Max OS</div>
           <h1>What should I do on your Mac?</h1>
+          <div class="desktop-hero-title max-desktop-only">Let’s build</div>
+          <button type="button" id="desktopModelHero" class="max-desktop-only" aria-label="Choose operator model"><img src="/max-app-192.png" alt=""> Max OS <span aria-hidden="true">⌄</span></button>
+
           <p>Ask me to open apps, click through websites, type, scroll, or arrange windows. I can see the screen and use the real mouse and keyboard.</p>
           <div class="suggestions">
             <button data-prompt="Open Chrome and search for the weather in San Francisco.">
@@ -464,6 +472,7 @@
   <script src="/live-model.js"></script>
   <script src="/workspace.js"></script>
   <script src="/mobile.js"></script>
-  <script src="/mobile-history.js"></script>
+  <script src="/mobile-history.js?v=desktop1"></script>
+  <script src="/desktop-workspace.js?v=2"></script>
 </body>
 </html>

@@ -71,7 +71,7 @@ class CodingWorkerTest(unittest.TestCase):
     def test_workspace_must_be_ghost_max_only(self):
         oc = FakeOC()
         w = self.make_worker(oc, lambda sid: [])
-        for bad in ("/tmp", os.path.expanduser("~/.ghostpointer/agent"), "", "/Users/emilalvaro/workstation/max-os"):
+        for bad in ("/tmp", os.path.expanduser("~/.ghostpointer/agent"), "", os.path.expanduser("~/workstation/max-os")):
             with self.assertRaises(server.CodingError):
                 w.submit(workspace=bad, objective="lookup")
         self.assertEqual(oc.calls, [])
