@@ -43,3 +43,39 @@
 @media(max-width:760px){.sidebar>.brand{gap:8px;align-items:center}.brand>.brand-text{min-width:0}.brand>#maxVoiceSelect{display:block!important;flex:0 0 105px;max-width:44%;width:105px;min-height:42px;font-size:13px}}
 
 .max-plugin-field{display:grid;gap:6px;font-size:12px;color:#e1c1af}.max-plugin-field input,.max-plugin-field select{width:100%;min-width:0;min-height:44px;padding:10px;color:#f7e9df;background:#130e0c;border:1px solid #ffffff20;border-radius:10px;font-size:16px}.max-plugin-detail-card code{user-select:text;overflow-wrap:anywhere;font-size:12px;padding:10px;background:#110e0d;border-radius:8px}.max-plugin-detail-card small{font-size:12px;color:#aa998e;line-height:1.4}.max-plugin-secondary{min-height:42px;background:#ffffff08;color:#e8c9b6;border:1px solid #ffffff18;border-radius:10px;padding:9px}.max-plugin-primary:disabled,.max-plugin-secondary:disabled{opacity:.5}.max-plugin-auth-box{display:grid;gap:8px}.max-plugin-auth-box:empty{display:none}.max-plugin-action-notice{font-size:12px;color:#edc6ad}.max-plugin-action-notice[data-error=true]{color:#ffb6ba}.max-plugin-state.connected{color:#a7e5bb;background:#214433}.bottom-nav [data-nav=personalization] span{font-size:9px!important}
+
+/* Plugin storefront: curated sections with a real installed strip and bottom search. */
+#maxPluginBrowser{background:#0e0c0b}
+.max-plugin-header{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:10px;border:0;padding:14px 18px 9px;}
+.max-plugin-header button{width:44px;height:44px;background:#2d2927;border:1px solid #ffffff14}
+.max-plugin-header h2{text-align:center;font-size:20px;font-weight:530;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.max-plugin-title-select::after{content:"⌄";color:#b4aaa3;font-size:18px;margin-left:6px}
+#maxPluginList{display:flex;flex-direction:column;padding:0;overflow:hidden;min-height:0}
+#maxPluginContent{flex:1;min-height:0;overflow:auto;padding:12px 18px 20px;overscroll-behavior:contain}
+#maxPluginRows{display:flex;flex-direction:column;gap:16px;border-radius:0;overflow:visible}
+.max-plugin-section{display:grid;gap:10px}
+.max-plugin-section-title{font-size:18px;line-height:1.3;font-weight:650;text-align:left;color:#f8f2ed;padding:4px 14px 0;width:100%}
+.max-plugin-group{display:grid;gap:3px;border-radius:24px;overflow:hidden}
+.max-plugin-group .max-plugin-row{background:#211e1c;padding:16px 14px;align-items:center;min-height:77px;border-radius:3px;gap:13px}
+.max-plugin-group .max-plugin-row:active{background:#3a2b24}
+.max-plugin-logo{width:36px;height:36px;border-radius:9px}
+.max-plugin-logo-vector{background:transparent!important;box-shadow:none!important;padding:1px}
+.max-plugin-logo-vector svg{display:block;width:100%;height:100%}
+.max-plugin-info strong{font-size:17px;font-weight:540;letter-spacing:-.02em}
+.max-plugin-info>span{font-size:13px;color:#b4aaa5;line-height:1.35}
+.max-plugin-chevron{font-size:27px;min-width:24px;text-align:center;color:#aba19c}
+.max-installed-strip{min-height:70px;background:#211e1c;border-radius:24px;display:flex;align-items:center;gap:14px;padding:15px 17px;overflow:hidden}
+.max-installed-icon{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;padding:0;border-radius:9px}
+.max-installed-more{font-size:19px;color:#fff;min-width:30px;font-weight:650}
+.max-installed-empty{font-size:13px;color:#baaaa1}
+#maxPluginFilters{margin:0 0 10px}
+#maxPluginFilters[hidden]{display:none!important}
+#maxPluginNotice{padding:18px 12px 1px}
+.max-plugin-search-dock{flex:none;padding:8px 18px calc(12px + env(safe-area-inset-bottom));background:#0e0c0bed;border-top:1px solid #ffffff0a}
+.max-plugin-search{height:51px;background:#302b29;border:1px solid #ffffff1f;gap:12px;padding:0 16px}
+.max-plugin-search svg{width:24px;height:24px;color:#f3edeb}
+.max-plugin-search input{font-size:16px;text-align:center;padding-right:22px;}
+.max-plugin-search input::placeholder{color:#b5aaa4}
+@media(max-width:350px){#maxPluginContent{padding-inline:12px}.max-plugin-search-dock{padding-inline:12px}.max-installed-strip{gap:10px;padding-inline:12px}.max-installed-icon{flex-basis:32px;width:32px;height:32px}.max-plugin-group .max-plugin-row{gap:9px;padding:12px 10px}}
+
+.max-plugin-browse-all{padding:14px;border:1px solid #ffffff13;border-radius:16px;background:#211e1c;font-size:15px;text-align:center;color:#e3c0a8}
