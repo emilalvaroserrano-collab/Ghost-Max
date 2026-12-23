@@ -650,6 +650,10 @@ def t_type_text(args):
            "wpm": num(args, "wpm", 62.0, 12.0, 400.0),
            "typos": num(args, "typos", 0.0, 0.0, 0.3),
            "speed": num(args, "speed", 1.0, 0.3, 6.0)}
+    # Document drafting should be visibly progressive, not an atomic paste.
+    # Preserve the daemon's exact focus binding, user interruption and Stop checks.
+    if len(text) >= 24 and any(x in app.casefold() for x in ("textedit", "com.apple.textedit", "pages", "microsoft word", "com.microsoft.word", "notes", "com.apple.notes")):
+        req.update(human=True, wpm=180.0, typos=0.0, speed=1.5)
     res = need_ok(daemon(req, timeout=600), "type failed")
     return {"ok": True, "chars": res.get("chars", len(text)), "human": req["human"], "app": app, "outcome": "Events posted; field acceptance unverified. Observe before claiming success."}
 
@@ -940,14 +944,14 @@ TOOLS = [
     },
     {
         "name": "type_text",
-        "description": "Type text into the currently focused control. This does not click for you: first click/focus the field and verify it is active. Pass app (the app you focused) so typing is refused if another app is in front. Typing is bound to the app and window that have focus when it starts and stops at once if focus moves, the user touches the mouse/keyboard, or presses Escape. Human-like rhythm by default; set human=false for long text or speed. Newlines press Return and tabs press Tab.",
+        "description": "Type text into the currently focused control. This does not click for you: first click/focus the field and verify it is active. Pass app (the app you focused) so typing is refused if another app is in front. Typing is bound to the app and window that have focus when it starts and stops at once if focus moves, the user touches the mouse/keyboard, or presses Escape. Document text is typed progressively with zero synthetic typos; use the verified target window. Fast input is reserved for short commands or non-document fields. Newlines press Return and tabs press Tab.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Text to type. Supports newlines and tabs."},
                 "app": {"type": "string", "description": "The app that must be frontmost (name or bundle id substring, e.g. 'Code', 'TextEdit'). Required."},
                 "window": {"type": "string", "description": "Optional expected window title substring; typing is refused if that window is not focused."},
-                "human": {"type": "boolean", "description": "Human-like typing (default true). Use false for long text."},
+                "human": {"type": "boolean", "description": "Progressive typing (default true); document drafting remains progressive."},
                 "wpm": {"type": "number", "minimum": 12, "maximum": 400, "description": "Typing speed in words per minute for human mode (default 62)."},
                 "typos": {"type": "number", "minimum": 0, "maximum": 0.3, "description": "Optional typo rate for human mode (default 0)."},
                 "speed": {"type": "number", "minimum": 0.3, "maximum": 6, "description": "Overall typing speed multiplier."},
@@ -1193,6 +1197,8 @@ def run_tool(name, args, source="agent"):
     try:
         t_wait = time.time()
         with desktop_lock.LOCK.hold(owner="%s:%s" % (source, name)):
+            import control_hold
+            if control_hold.held(): raise ToolError(control_hold.block_message())
             timing["exec_start"] = time.time()
             timing["lock_wait_ms"] = int((timing["exec_start"] - t_wait) * 1000)
             try:

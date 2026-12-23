@@ -7,13 +7,15 @@ import AppKit
     @Published private(set) var policy = MaxBrowserPolicy.load()
     @Published var allowText = ""
     @Published var blockText = ""
-    @Published var address = ""
+    @Published var address = "https://www.google.com"
+    @Published var allowAll = true
     @Published var status = "Set allowed sites, then enter an HTTPS URL."
     @Published private(set) var ready = false
     @Published var showPolicy = false
     weak var webView: WKWebView?
     private var compilation = UUID()
     init() {
+        allowAll=policy.allowAll
         allowText=policy.allowed.joined(separator:"\n")
         blockText=policy.blocked.joined(separator:"\n")
     }
@@ -36,7 +38,8 @@ import AppKit
                         let ctl=view.configuration.userContentController
                         ctl.removeAllContentRuleLists();ctl.add(rule)
                         self.policy=selected;self.ready=true
-                        self.status="Protection active · HTTPS approved domains only."
+                        self.status=selected.allowAll ? "HTTPS browser · blocked sites remain blocked." : "Protection active · allowed sites only."
+                        if !self.address.isEmpty, (try? selected.address(self.address)) != nil {self.go()}
                     } catch {self.status="Could not save browser policy. Navigation remains disabled."}
                 }
             }
@@ -44,7 +47,7 @@ import AppKit
     }
     func savePolicy() {
         do {
-            let next=try MaxBrowserPolicy.validated(allowed:MaxBrowserPolicy.parse(allowText),blocked:MaxBrowserPolicy.parse(blockText))
+            let next=try MaxBrowserPolicy.validated(allowed:MaxBrowserPolicy.parse(allowText),blocked:MaxBrowserPolicy.parse(blockText),allowAll:allowAll)
             guard let view=webView else {throw MaxBrowserPolicy.Invalid(message:"Browser is not ready yet.")}
             compile(on:view,persist:next)
         } catch {status=error.localizedDescription}
@@ -64,9 +67,10 @@ import AppKit
         guard ready,let v=webView,let url=v.backForwardList.forwardItem?.url,policy.allows(url) else {status="Forward navigation is not approved.";return}
         v.goForward()
     }
+    func home() {address="https://www.google.com";go()}
     func reload() {
-        guard ready,let v=webView,let url=v.url,policy.allows(url) else {status="Reload requires an approved page.";return}
-        v.reload()
+        guard ready,let v=webView else {status="Browser is still preparing.";return}
+        if let url=v.url,policy.allows(url){v.reload()} else {go()}
     }
 }
 
@@ -134,6 +138,7 @@ struct MaxBrowserPane: View {
             HStack(spacing:8){
                 Button {m.back()} label:{Image(systemName:"chevron.left")}.help("Go back")
                 Button {m.forward()} label:{Image(systemName:"chevron.right")}.help("Go forward")
+                Button {m.home()} label:{Image(systemName:"house")}.help("Home")
                 Button {m.reload()} label:{Image(systemName:"arrow.clockwise")}.help("Reload")
                 TextField("https://approved.example.com",text:$m.address).textFieldStyle(.roundedBorder).onSubmit{m.go()}
                 Button("Go"){m.go()}.disabled(!m.ready)
@@ -143,10 +148,11 @@ struct MaxBrowserPane: View {
             Text(m.status).font(.caption).foregroundColor(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,12).padding(.bottom,6)
             if m.showPolicy {
                 VStack(alignment:.leading,spacing:7){
-                    Text("Site rules · explicit allowed domains; blocked sites always win").font(.headline)
+                    Text("Site rules · blocked sites always win").font(.headline)
+                    Toggle("Allow all HTTPS websites",isOn:$m.allowAll)
                     Text("Enter a bare hostname each line, including any sign-in providers you want to allow. Rules cover the hostname and its subdomains. HTTPS only. Rules reset the displayed page; no macros or agent clicks are enabled.").font(.caption).foregroundColor(.secondary)
                     HStack{
-                        VStack(alignment:.leading){Text("Allowed sites");TextEditor(text:$m.allowText).font(.system(.body,design:.monospaced)).frame(height:77)}
+                        VStack(alignment:.leading){Text("Allowed sites");TextEditor(text:$m.allowText).font(.system(.body,design:.monospaced)).frame(height:77).disabled(m.allowAll)}
                         VStack(alignment:.leading){Text("Blocked sites");TextEditor(text:$m.blockText).font(.system(.body,design:.monospaced)).frame(height:77)}
                     }
                     HStack{Button("Save & apply rules"){m.savePolicy()};Spacer();Button("Done"){m.showPolicy=false}}

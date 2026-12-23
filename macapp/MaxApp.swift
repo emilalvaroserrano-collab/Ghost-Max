@@ -257,9 +257,12 @@ struct ContentView:View {
     var body:some View {
         VStack(spacing:0){
             HStack(spacing:12){
-                Button(action:goBack){Image(systemName:"chevron.left").frame(width:16,height:16)}
-                    .buttonStyle(.bordered).help("Back").accessibilityLabel("Back")
+                if pane != .workspace || !route.isEmpty || !threadID.isEmpty {
+                    Button(action:goBack){Image(systemName:"chevron.left").frame(width:16,height:16)}
+                        .buttonStyle(.bordered).help("Back").accessibilityLabel("Back")
+                }
                 Text("MAX").font(.system(size:13,weight:.bold,design:.rounded)).foregroundStyle(Color(red:1,green:0.62,blue:0.35))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).font(.caption2).foregroundStyle(.secondary)
                 Spacer();Button("Workspace"){show(.workspace)}.buttonStyle(.bordered)
                 Button("Browser"){show(.browser)}.buttonStyle(.bordered)
                 Button("Permissions"){show(.permissions)}.buttonStyle(.borderedProminent).tint(Color(red:0.70,green:0.38,blue:0.25))

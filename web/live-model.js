@@ -25,7 +25,7 @@
         sel.replaceChildren(...models.map((m) => {
           const opt = document.createElement("option");
           opt.value = m.id;
-          opt.textContent = m.name + (m.id === data.default ? " (default)" : "");
+          opt.textContent = (m.id === "models/gemini-live-1" ? "Max OS Live 1" : m.id === "models/gemini-live-duplex-1" ? "Max OS Live Duplex 1 · Interactions API only" : String(m.name || m.id).replace(/gemini/ig,"Max OS")) + (m.id === data.default ? " (default)" : "");
           opt.title = m.description || m.id;
           opt.disabled = !!m.unavailable;
           opt.selected = m.id === data.selected;
@@ -35,7 +35,7 @@
         sel.dataset.error = data.ok ? "" : "true";
       }
     } catch (_) {
-      selects().forEach((s) => { s.title = "Could not load Gemini models"; });
+      selects().forEach((s) => { s.title = "Could not load Max OS Live models"; });
     } finally {
       loading = false;
     }

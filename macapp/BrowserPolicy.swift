@@ -3,7 +3,8 @@ import Foundation
 /// One user's explicit HTTPS navigation allowlist. Deny rules win, including subdomains.
 /// Does not grant permissions to other apps, operate Chrome, or expose browsing credentials.
 struct MaxBrowserPolicy: Codable, Equatable {
-    var allowed: [String] = []
+    var allowed: [String] = ["google.com"]
+    var allowAll: Bool = true
     var blocked: [String] = []
     static let maxDomains = 40
 
@@ -28,9 +29,9 @@ struct MaxBrowserPolicy: Codable, Equatable {
         }
         return d
     }
-    static func validated(allowed: [String], blocked: [String]) throws -> MaxBrowserPolicy {
+    static func validated(allowed: [String], blocked: [String], allowAll: Bool = false) throws -> MaxBrowserPolicy {
         guard allowed.count <= maxDomains, blocked.count <= maxDomains else { throw Invalid(message: "Limit each domain list to \(maxDomains) entries.") }
-        return try MaxBrowserPolicy(allowed: Array(Set(allowed.map(domain))).sorted(), blocked: Array(Set(blocked.map(domain))).sorted())
+        return try MaxBrowserPolicy(allowed: Array(Set(allowed.map(domain))).sorted(), allowAll: allowAll, blocked: Array(Set(blocked.map(domain))).sorted())
     }
     static func parse(_ value: String) -> [String] {
         value.components(separatedBy: CharacterSet.newlines.union(CharacterSet(charactersIn: ",")))
@@ -44,7 +45,7 @@ struct MaxBrowserPolicy: Codable, Equatable {
               let raw = c.percentEncodedHost,
               !raw.contains("%"), let host = try? Self.domain(raw),
               !blocked.contains(where: { Self.matches(host,$0) }) else { return false }
-        return allowed.contains(where: { Self.matches(host,$0) })
+        return allowAll || allowed.contains(where: { Self.matches(host,$0) })
     }
     func address(_ text: String) throws -> URL {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,7 +58,7 @@ struct MaxBrowserPolicy: Codable, Equatable {
     /// Mandatory content rules additionally apply before document requests, including network redirects.
     /// Explicit blocks apply to every HTTP(S) resource, not just documents.
     func contentRules() throws -> String {
-        let clean = try Self.validated(allowed:allowed,blocked:blocked)
+        let clean = try Self.validated(allowed:allowed,blocked:blocked,allowAll:allowAll)
         func item(_ regex:String,_ action:String,_ documentsOnly:Bool) -> [String:Any] {
             var trigger:[String:Any] = ["url-filter":regex,"url-filter-is-case-sensitive":false]
             if documentsOnly {trigger["resource-type"]=["document"]}
@@ -68,20 +69,21 @@ struct MaxBrowserPolicy: Codable, Equatable {
             let escaped = domain.replacingOccurrences(of:".",with:"\\.")
             return (httpsOnly ? "^https://" : "^https?://") + "([a-z0-9-]+\\.)*" + escaped + (httpsOnly ? "(:443)?/" : "[:/]")
         }
-        var rules = [item("^https?://","block",true)]
-        rules += clean.allowed.map { item(pattern($0,true),"ignore-previous-rules",true) }
+        var rules = [item(clean.allowAll ? "^http://" : "^https?://","block",true)]
+        if !clean.allowAll { rules += clean.allowed.map { item(pattern($0,true),"ignore-previous-rules",true) } }
         rules += clean.blocked.map { item(pattern($0,false),"block",false) }
         return String(data:try JSONSerialization.data(withJSONObject:rules),encoding:.utf8)!
     }
     static let storageKey = "max.browser.policy.v1"
     static func load() -> MaxBrowserPolicy {
         guard let d = UserDefaults.standard.data(forKey:storageKey),
-              let p = try? JSONDecoder().decode(MaxBrowserPolicy.self,from:d),
-              let safe = try? validated(allowed:p.allowed,blocked:p.blocked) else {return MaxBrowserPolicy()}
+              let raw = try? JSONSerialization.jsonObject(with:d) as? [String:Any],
+              let allowed = raw["allowed"] as? [String], let blocked = raw["blocked"] as? [String],
+              let safe = try? validated(allowed:allowed,blocked:blocked,allowAll:raw["allowAll"] as? Bool ?? true) else {return MaxBrowserPolicy()}
         return safe
     }
     func save() throws {
-        let valid = try Self.validated(allowed:allowed,blocked:blocked)
+        let valid = try Self.validated(allowed:allowed,blocked:blocked,allowAll:allowAll)
         UserDefaults.standard.set(try JSONEncoder().encode(valid),forKey:Self.storageKey)
     }
 }
