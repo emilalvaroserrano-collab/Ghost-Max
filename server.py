@@ -16,6 +16,7 @@ The UI is at http://127.0.0.1:8765/
 """
 
 import base64
+import itertools
 import json
 import mimetypes
 import os
@@ -61,6 +62,11 @@ PUBLIC_HOST = os.environ.get("GHOST_PUBLIC_HOST", "").strip().lower()
 LOCATION = AGENT_DIR
 AGENT_ID = "ghost-operator"
 OPENCODE_BIN = os.path.join(HOME, ".opencode", "bin", "opencode")
+CODING_WORKSPACE = os.path.realpath(os.path.expanduser(
+    os.environ.get("GHOST_CODING_WORKSPACE", os.path.join("~", "workstation", "Ghost-Max"))))
+CODING_AGENTS = {"read-only": "plan", "edit": "build"}
+CODING_POLL_S = 0.4
+CODING_TIMEOUT_S = float(os.environ.get("GHOST_CODING_TIMEOUT", "180"))
 
 WHISPER_MODEL = os.path.join(AGENT_DIR, "ggml-base.bin")
 VOICE_LOCK = threading.Lock()
@@ -387,16 +393,37 @@ def tool_item(content):
     }
 
 
+def message_timestamp(m):
+    """Return only a real timestamp supplied by OpenCode; never invent one."""
+    t = m.get("time")
+    if isinstance(t, dict):
+        for k in ("created", "completed", "updated"):
+            v = t.get(k)
+            if isinstance(v, (int, float)) and v > 0:
+                return v
+    for k in ("created", "timestamp", "ts"):
+        v = m.get(k)
+        if isinstance(v, (int, float)) and v > 0:
+            return v
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
 def normalize_messages(messages):
     items = []
     for m in messages or []:
         if not isinstance(m, dict):
             continue
         t = m.get("type")
+        ts = message_timestamp(m)
         if t == "user":
             text = memory.strip_context(m.get("text") or "").strip()
             if text:
-                items.append({"kind": "user", "id": m.get("id"), "text": text})
+                item = {"kind": "user", "id": m.get("id"), "text": text}
+                if ts is not None:
+                    item["ts"] = ts
+                items.append(item)
         elif t == "assistant":
             buf = []
             mid = m.get("id") or ""
@@ -411,13 +438,19 @@ def normalize_messages(messages):
                     continue
                 elif c.get("type") == "tool":
                     if buf:
-                        items.append({"kind": "assistant", "id": mid + "-text-" + str(len(items)),
-                                      "text": "".join(buf)})
+                        item = {"kind": "assistant", "id": mid + "-text-" + str(len(items)),
+                                "text": "".join(buf)}
+                        if ts is not None:
+                            item["ts"] = ts
+                        items.append(item)
                         buf = []
                     items.append(tool_item(c))
             if buf:
-                items.append({"kind": "assistant", "id": mid + "-text-" + str(len(items)),
-                              "text": "".join(buf)})
+                item = {"kind": "assistant", "id": mid + "-text-" + str(len(items)),
+                        "text": "".join(buf)}
+                if ts is not None:
+                    item["ts"] = ts
+                items.append(item)
             err = m.get("error")
             if isinstance(err, dict) and err.get("message"):
                 items.append({"kind": "notice", "id": mid + "-err", "level": "error",
@@ -838,6 +871,487 @@ HUB = EventHub()
 
 
 # ---------------------------------------------------------------------------
+# Coding worker (OpenCode delegation for Max's voice function)
+# ---------------------------------------------------------------------------
+
+class CodingError(Exception):
+    pass
+
+
+class OperatorModelPreference:
+    """Independent OpenCode worker model; never changes the Gemini Live session."""
+    def __init__(self, path, catalog):
+        self.path, self.catalog = path, catalog
+        self.lock = threading.RLock()
+
+    def validate(self, ref, payload=None):
+        if not isinstance(ref, dict):
+            raise CodingError("Operator model needs providerID and id")
+        provider, model = ref.get("providerID"), ref.get("id") or ref.get("modelID")
+        payload = payload if payload is not None else self.catalog()
+        match = next((m for m in payload.get("data", []) if m.get("providerID") == provider and (m.get("modelID") or m.get("id")) == model), None)
+        if not match:
+            raise CodingError("Selected operator model is not available")
+        if not match.get("tools"):
+            raise CodingError("This operator model does not support tools")
+        out = {"providerID": provider, "id": model}
+        variant = ref.get("variant")
+        if variant:
+            if variant not in (match.get("variants") or []):
+                raise CodingError("Unknown operator model variant")
+            out["variant"] = variant
+        return out
+
+    def selected(self, payload=None):
+        payload = payload if payload is not None else self.catalog()
+        with self.lock:
+            try:
+                with open(self.path) as f: saved = json.load(f)
+            except FileNotFoundError:
+                saved = None
+            except (OSError, ValueError) as exc:
+                raise CodingError("Could not read selected operator model") from exc
+            if saved is not None:
+                # Do not silently switch providers if a saved model disappears.
+                return self.validate(saved, payload)
+            candidate = payload.get("recommended") or payload.get("default")
+            if candidate:
+                try: return self.validate(candidate, payload)
+                except CodingError: pass
+            candidate = next((m for m in payload.get("data", []) if m.get("tools")), None)
+            if candidate: return self.validate(candidate, payload)
+            raise CodingError("No tool-capable OpenCode operator model is available")
+
+    def select(self, ref):
+        selected = self.validate(ref)
+        with self.lock:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            fd, path = tempfile.mkstemp(prefix=".operator-model-", dir=os.path.dirname(self.path))
+            try:
+                with os.fdopen(fd, "w") as f: json.dump(selected, f)
+                os.replace(path, self.path)
+            finally:
+                if os.path.exists(path): os.unlink(path)
+        return selected
+
+    def list(self):
+        payload = self.catalog()
+        try: selected, error = self.selected(payload), None
+        except CodingError as e: selected, error = None, str(e)
+        return {"ok": True, "data": payload.get("data", []), "selected": selected, "error": error}
+
+
+OPERATOR_MODELS = OperatorModelPreference(os.path.join(DATA_DIR, "operator-model.json"), lambda: models_payload_cached())
+
+
+class CodingWorker:
+    """Structured OpenCode coding jobs. Reuses the server's OpenCode session/message/event/
+    interrupt code. The workspace is restricted to Ghost-Max. Read-only uses OpenCode's `plan`
+    agent (edit denied); edit uses `build` and needs approval through ActionCenter first."""
+
+    def __init__(self, hub=None, actions=None, oc_request_fn=None, allowed_workspace=None,
+                 poll_s=None, timeout_s=None, get_messages=None, create_session_fn=None, model_preference=None):
+        self.lock = threading.RLock()
+        self.tasks = {}
+        self.order = []
+        self.counter = itertools.count(1)
+        self.subscribers = []
+        self.hub = hub
+        self.actions = actions
+        self.allowed = os.path.realpath(allowed_workspace or CODING_WORKSPACE)
+        self.poll_s = CODING_POLL_S if poll_s is None else poll_s
+        self.timeout_s = CODING_TIMEOUT_S if timeout_s is None else timeout_s
+        self._oc = oc_request_fn or oc_request
+        self._get_messages = get_messages or get_all_messages
+        self._create_session = create_session_fn
+        self._model_preference = model_preference or OPERATOR_MODELS
+
+    # -- subscriptions / events ------------------------------------------------
+    def subscribe(self, fn):
+        with self.lock:
+            self.subscribers.append(fn)
+        return lambda: self._unsubscribe(fn)
+
+    def _unsubscribe(self, fn):
+        with self.lock:
+            if fn in self.subscribers:
+                self.subscribers.remove(fn)
+
+    def _emit(self, ev):
+        with self.lock:
+            subs = list(self.subscribers)
+        for fn in subs:
+            try:
+                fn(ev)
+            except Exception:
+                pass
+
+    def _public(self, t):
+        return {
+            "id": t["id"], "task_id": t["task_id"], "workspace": t["workspace"],
+            "objective": t["objective"], "mode": t["mode"], "session_id": t["session_id"],
+            "status": t["status"], "progress": list(t["progress"][-20:]),
+            "result": t["result"], "error": t["error"],
+            "created": t["created"], "started": t["started"], "finished": t["finished"],
+            "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
+            "reason": t.get("reason"), "model": t.get("model"),
+        }
+
+    def _prune(self):
+        done = [tid for tid in self.order if self.tasks.get(tid, {}).get("status") in ("completed", "failed", "cancelled")]
+        for tid in done[:-50]:
+            self.tasks.pop(tid, None)
+            if tid in self.order:
+                self.order.remove(tid)
+
+    # -- workspace / session ---------------------------------------------------
+    def validate_workspace(self, workspace):
+        raw = str(workspace or "").strip()
+        if not raw:
+            raise CodingError("workspace is required")
+        path = os.path.realpath(os.path.expanduser(raw))
+        if not (path == self.allowed or path.startswith(self.allowed + os.sep)):
+            raise CodingError("workspace %r is not allowed; only %s is allowed for coding work" % (raw, self.allowed))
+        if not os.path.isdir(path):
+            raise CodingError("workspace does not exist: " + path)
+        return path
+
+    def _default_create_session(self, workspace, mode, model):
+        if not model:
+            raise CodingError("No OpenCode model is available")
+        body = {
+            "title": "Max coding (%s)" % mode,
+            "agent": CODING_AGENTS[mode],
+            "location": {"directory": workspace},
+            "model": {k: model[k] for k in ("providerID", "id", "variant") if model.get(k)},
+        }
+        res = self._oc("POST", "/api/session", body, timeout=60)
+        data = res.get("data") if isinstance(res, dict) else None
+        sid = (data or {}).get("id")
+        if not sid:
+            raise CodingError("OpenCode did not return a session id")
+        return sid
+
+    @staticmethod
+    def _prompt_text(workspace, objective, mode):
+        if mode == "read-only":
+            return ("You are a read-only coding worker. Work only in this workspace: %s.\n"
+                    "Do not create, edit, delete or move any files. Do not run commands that change files.\n"
+                    "Objective: %s\n"
+                    "Reply with a concise result that quotes exact file/function evidence." % (workspace, objective))
+        return ("You are an approved coding worker. Work only in this workspace: %s.\n"
+                "Objective: %s\n"
+                "Make only the changes needed. Do not commit, push, deploy or restart services. Do not touch "
+                "anything outside the workspace. Reply with a concise summary of changes and evidence."
+                % (workspace, objective))
+
+    @staticmethod
+    def _git_snapshot(workspace):
+        try:
+            p = subprocess.run(["git", "-C", workspace, "status", "--porcelain"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+            if p.returncode != 0:
+                return None
+            return p.stdout.decode("utf-8", "replace").splitlines()
+        except Exception:
+            return None
+
+    # -- submit / status / cancel ---------------------------------------------
+    def submit(self, workspace, objective, mode="read-only", session_id=None, source="gemini-live"):
+        ws = self.validate_workspace(workspace)
+        objective = str(objective or "").strip()
+        if not objective:
+            raise CodingError("objective is required")
+        if len(objective) > 4000:
+            raise CodingError("objective is too long (max 4000 characters)")
+        mode = str(mode or "read-only").strip().lower()
+        if mode not in CODING_AGENTS:
+            raise CodingError("mode must be 'read-only' or 'edit'")
+        selected_model = None if self._create_session else self._model_preference.selected()
+        action_id = None
+        if mode == "edit" and self.actions is not None:
+            rec = self.actions.begin("delegate_coding_edit",
+                                     {"workspace": ws, "objective": objective, "mode": mode}, source)
+            if not rec.get("allowed"):
+                raise CodingError(rec.get("error") or "Edit delegation was not approved.")
+            action_id = rec.get("id")
+        if session_id:
+            with self.lock:
+                prior = [t for t in self.tasks.values() if t.get("session_id") == session_id and t.get("workspace") == ws]
+                known = bool(prior)
+                if any(t.get("status") in ("queued", "running") for t in prior):
+                    if action_id and self.actions: self.actions.end(action_id, False, error="worker session is busy")
+                    raise CodingError("Worker session is busy; wait or use a new session")
+            if not known:
+                if action_id and self.actions:
+                    self.actions.end(action_id, False, error="unknown session")
+                raise CodingError("unknown session_id %r for this workspace; omit session_id to start a new session"
+                                  % session_id)
+            # Previously admitted jobs retain their own model. An idle known session
+            # may use the newly selected operator for its next job.
+            if selected_model and prior[-1].get("model") != selected_model:
+                try:
+                    self._oc("POST", "/api/session/%s/model" % urllib.parse.quote(session_id, safe=""), {"model": selected_model}, timeout=30)
+                except Exception as exc:
+                    if action_id and self.actions: self.actions.end(action_id, False, error=str(exc)[:300])
+                    raise CodingError("Could not change idle worker model: %s" % exc)
+        else:
+            try:
+                session_id = self._create_session(ws, mode) if self._create_session else self._default_create_session(ws, mode, selected_model)
+            except Exception as exc:
+                if action_id and self.actions:
+                    self.actions.end(action_id, False, error=str(exc)[:300])
+                raise CodingError("could not create OpenCode session: %s" % exc)
+        try:
+            before = self._get_messages(session_id) if session_id else []
+            seen_ids = {m.get("id") for m in (before or []) if isinstance(m, dict)}
+        except Exception:
+            seen_ids = set()
+        with self.lock:
+            tid = "c%d" % next(self.counter)
+            task = {
+                "id": tid, "task_id": tid, "workspace": ws, "objective": objective, "mode": mode,
+                "session_id": session_id, "status": "queued", "progress": [], "result": None,
+                "error": None, "created": time.time(), "started": time.time(), "finished": None,
+                "action_id": action_id, "first_progress_s": None, "elapsed_s": None,
+                "cancel": False, "source": source, "model": selected_model,
+                "git_before": self._git_snapshot(ws) if mode == "read-only" else None,
+                "seen_ids": seen_ids, "msg_sig": {},
+            }
+            self.tasks[tid] = task
+            self.order.append(tid)
+            self._prune()
+        prompt = self._prompt_text(ws, objective, mode)
+        try:
+            self._oc("POST", "/api/session/%s/prompt" % urllib.parse.quote(session_id, safe=""),
+                     {"text": prompt}, timeout=30)
+        except Exception as exc:
+            with self.lock:
+                task["status"] = "failed"
+                task["error"] = "OpenCode did not accept the coding prompt: %s" % str(exc)[:400]
+                task["finished"] = time.time()
+                task["elapsed_s"] = round(task["finished"] - task["started"], 3)
+            if action_id and self.actions:
+                try:
+                    self.actions.end(action_id, False, error=task["error"])
+                except Exception:
+                    pass
+            raise CodingError(task["error"])
+        with self.lock:
+            task["status"] = "running"
+            task["started"] = time.time()
+            task["created"] = task["created"]
+        thread = threading.Thread(target=self._run, args=(task,), name="coding-" + tid, daemon=True)
+        thread.start()
+        self._emit({"type": "coding_started", "task": self._public(task)})
+        return {"ok": True, **self._public(task)}
+
+    def status(self, task_id=None):
+        with self.lock:
+            if task_id:
+                t = self.tasks.get(task_id)
+                if not t:
+                    raise CodingError("no coding task %r" % task_id)
+                return {"ok": True, "task": self._public(t)}
+            items = [self._public(t) for t in sorted(self.tasks.values(), key=lambda x: x["created"])][-12:]
+            return {"ok": True, "tasks": items}
+
+    def cancel(self, task_id="all"):
+        hit = []
+        session_ids = []
+        with self.lock:
+            for t in self.tasks.values():
+                if t["status"] in ("queued", "running") and (task_id == "all" or t["id"] == task_id):
+                    t["cancel"] = True
+                    hit.append(t)
+                    session_ids.append(t["session_id"])
+            if task_id != "all" and not hit and task_id not in self.tasks:
+                raise CodingError("no coding task %r" % task_id)
+        out = []
+        for sid in session_ids:
+            try:
+                self._oc("POST", "/api/session/%s/interrupt" % urllib.parse.quote(sid, safe=""), {}, timeout=5)
+            except Exception as exc:
+                log("coding cancel: could not interrupt session %s: %s" % (sid, exc))
+        for t in hit:
+            self._finish(t, "cancelled", error="cancelled by user", reason="cancelled by user")
+            out.append({"task_id": t["id"], "session_id": t["session_id"], "status": "cancelled"})
+        return {"ok": True, "cancelled": out}
+
+    # -- run / monitor ---------------------------------------------------------
+    def _add_progress(self, task, item):
+        now = time.time()
+        with self.lock:
+            if task["status"] not in ("queued", "running"):
+                return
+            task["progress"].append(dict(item, at=round(now, 3)))
+            if task["first_progress_s"] is None:
+                task["first_progress_s"] = round(now - task["started"], 3)
+            if len(task["progress"]) > 60:
+                task["progress"] = task["progress"][-60:]
+            pub = self._public(task)
+        self._emit({"type": "coding_progress", "task": pub, "item": item})
+
+    def _finish(self, task, status, result=None, error=None, reason=None):
+        with self.lock:
+            if task["status"] in ("completed", "failed", "cancelled"):
+                return False
+            task["status"] = status
+            task["result"] = result if result is not None else task.get("result")
+            task["error"] = error
+            task["reason"] = reason
+            task["finished"] = time.time()
+            task["elapsed_s"] = round(task["finished"] - task["started"], 3)
+            action_id = task.get("action_id")
+            pub = self._public(task)
+        if action_id and self.actions:
+            try:
+                self.actions.end(action_id, status == "completed", error=error,
+                                 result=str(task.get("result") or "")[:300])
+            except Exception:
+                pass
+        ev_type = {"completed": "coding_completed", "failed": "coding_failed",
+                   "cancelled": "coding_cancelled"}[status]
+        self._emit({"type": ev_type, "task": pub, "result": task.get("result"), "error": error})
+        return True
+
+    def _handle_event(self, task, ev):
+        if not isinstance(ev, dict):
+            return
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if data.get("sessionID") != task["session_id"]:
+            return
+        kind = ev.get("type") or ev.get("event") or ""
+        if not kind or "session." not in kind:
+            return
+        text = data.get("text") or data.get("name") or data.get("tool") or data.get("summary") or ""
+        if isinstance(text, dict):
+            text = json.dumps(text)[:200]
+        self._add_progress(task, {"type": kind, "text": str(text)[:300]})
+
+    @staticmethod
+    def _content_text(msg):
+        parts = []
+        for c in msg.get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "text":
+                parts.append(str(c.get("text") or ""))
+        if not parts and isinstance(msg.get("text"), str):
+            parts.append(msg["text"])
+        return "".join(parts).strip()
+
+    def _poll_messages(self, task, seen_ids, msg_sig):
+        """Read OpenCode messages; emit progress and finish when an idle message arrives."""
+        try:
+            msgs = self._get_messages(task["session_id"])
+        except Exception as exc:
+            self._add_progress(task, {"type": "poll_error", "text": str(exc)[:200]})
+            return False
+        final_outcome = None
+        latest_text = task.get("result") or ""
+        for m in msgs or []:
+            if not isinstance(m, dict):
+                continue
+            mid = m.get("id") or ""
+            if mid in seen_ids and m.get("type") != "assistant":
+                continue
+            sig = None
+            try:
+                sig = json.dumps(m, sort_keys=True, default=str)[:4000]
+            except Exception:
+                pass
+            if mid and mid in seen_ids and msg_sig.get(mid) == sig:
+                continue
+            t = m.get("type")
+            if t == "assistant":
+                text = self._content_text(m)
+                if text:
+                    latest_text = text
+                for c in m.get("content") or []:
+                    if not isinstance(c, dict):
+                        continue
+                    if c.get("type") == "tool":
+                        state = c.get("state") if isinstance(c.get("state"), dict) else {}
+                        self._add_progress(task, {"type": "tool", "name": c.get("name") or "tool",
+                                                  "status": state.get("status") or "unknown"})
+                if text:
+                    self._add_progress(task, {"type": "assistant", "text": text[:400]})
+                if mid:
+                    seen_ids.add(mid)
+                    if sig:
+                        msg_sig[mid] = sig
+            elif t == "idle":
+                final_outcome = m.get("outcome") or "succeeded"
+                if mid:
+                    seen_ids.add(mid)
+            elif mid:
+                seen_ids.add(mid)
+        if final_outcome is not None:
+            if task.get("cancel"):
+                self._finish(task, "cancelled", result=latest_text, error="cancelled by user",
+                             reason="cancelled by user")
+            elif final_outcome == "succeeded":
+                if task["mode"] == "read-only" and task.get("git_before") is not None:
+                    after = self._git_snapshot(task["workspace"])
+                    if after != task["git_before"]:
+                        changed = sorted(set(after or []) - set(task["git_before"] or []))
+                        self._finish(task, "failed", result=latest_text, error=
+                                     "read-only job changed workspace files: " + "; ".join(changed)[:300])
+                        return True
+                self._finish(task, "completed", result=latest_text)
+            else:
+                self._finish(task, "failed", result=latest_text,
+                             error="OpenCode outcome: %s" % final_outcome)
+            return True
+        return False
+
+    def _run(self, task):
+        q = self.hub.subscribe() if self.hub is not None else None
+        seen_ids, msg_sig = set(task.get("seen_ids") or ()), dict(task.get("msg_sig") or {})
+        started = time.time()
+        try:
+            while True:
+                with self.lock:
+                    if task["status"] not in ("queued", "running"):
+                        return
+                    if task.get("cancel"):
+                        self._finish(task, "cancelled", error="cancelled by user", reason="cancelled by user")
+                        return
+                if time.time() - started > self.timeout_s:
+                    self._add_progress(task, {"type": "timeout", "text": "coding job timed out"})
+                    self._finish(task, "failed", error="coding job timed out after %ds" % self.timeout_s)
+                    return
+                if q is not None:
+                    try:
+                        ev = q.get(timeout=self.poll_s)
+                        self._handle_event(task, ev)
+                        while True:
+                            try:
+                                ev = q.get_nowait()
+                            except queue.Empty:
+                                break
+                            self._handle_event(task, ev)
+                    except queue.Empty:
+                        pass
+                else:
+                    time.sleep(self.poll_s)
+                if self._poll_messages(task, seen_ids, msg_sig):
+                    return
+        finally:
+            if self.hub is not None and q is not None:
+                self.hub.unsubscribe(q)
+
+    def recent_summary(self, limit=4):
+        with self.lock:
+            items = sorted(self.tasks.values(), key=lambda x: x["created"])[-limit:]
+            lines = []
+            for t in items:
+                lines.append("- %s %s (%s): %s — %s" % (
+                    t["id"], t["status"], t["mode"], t["objective"][:80],
+                    (t["result"] or t["error"] or "")[:120]))
+            return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Action gate, log and routines
 # ---------------------------------------------------------------------------
 
@@ -903,6 +1417,8 @@ SAFETY = safety.SafetyMonitor(query=lambda: mcp_ghost.safety_state(timeout=1.0),
                               log_dir=DATA_DIR, log=log)
 ACTIONS.blocked = SAFETY.blocked_error
 gemini_live.SAFETY = SAFETY
+CODING = CodingWorker(hub=HUB, actions=ACTIONS)
+gemini_live.CODING_WORKER = CODING
 
 
 MAX_URL = os.environ.get("GHOST_MAX_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -1057,6 +1573,25 @@ class InProcessBackend:
         except routines.RoutineError as e:
             raise mcp_ghost.ToolError(str(e))
 
+    def coding_submit(self, workspace, objective, mode="read-only", session_id=None, source="opencode"):
+        try:
+            return CODING.submit(workspace=workspace, objective=objective, mode=mode,
+                                 session_id=session_id, source=source)
+        except CodingError as e:
+            raise mcp_ghost.ToolError(str(e))
+
+    def coding_status(self, task_id=None):
+        try:
+            return CODING.status(task_id)
+        except CodingError as e:
+            raise mcp_ghost.ToolError(str(e))
+
+    def coding_cancel(self, task_id="all"):
+        try:
+            return CODING.cancel(task_id)
+        except CodingError as e:
+            raise mcp_ghost.ToolError(str(e))
+
 
 mcp_ghost.BACKEND = InProcessBackend()
 
@@ -1191,6 +1726,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/operator/models":
+                return self.send_json(200, OPERATOR_MODELS.list())
             if path == "/api/live":
                 return self.send_json(200, {"port": gemini_live.port, "configured": bool(gemini_live.api_key()),
                                             "source": gemini_live.key_source(),
@@ -1206,6 +1743,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live/tasks":
                 return self.send_json(200, {"ok": True, "tasks": gemini_live.TASKS.status(),
                                             "desktop_busy": desktop_lock.LOCK.busy()})
+            if path == "/api/coding/status":
+                q = self.query()
+                tid = (q.get("task_id") or [None])[0]
+                try:
+                    return self.send_json(200, CODING.status(tid))
+                except CodingError as e:
+                    raise ApiError(400, str(e))
             if path == "/api/health":
                 return self.send_json(200, {"ok": True, "pid": os.getpid(), "port": PORT,
                                             "location": LOCATION, "agent": AGENT_ID})
@@ -1290,12 +1834,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(st, ok=True))
             if path.startswith("/api/live/tasks"):
                 return self.api_live_tasks(path)
+            if path == "/api/coding/submit":
+                body = self.read_json()
+                try:
+                    task = CODING.submit(workspace=body.get("workspace"), objective=body.get("objective"),
+                                         mode=body.get("mode") or "read-only", session_id=body.get("session_id"),
+                                         source=str(body.get("source") or "opencode"))
+                except CodingError as e:
+                    raise ApiError(400, str(e))
+                return self.send_json(200, task)
+            if path == "/api/coding/status":
+                body = self.read_json()
+                try:
+                    res = CODING.status(body.get("task_id") or None)
+                except CodingError as e:
+                    raise ApiError(400, str(e))
+                return self.send_json(200, res)
+            if path == "/api/coding/cancel":
+                body = self.read_json()
+                try:
+                    res = CODING.cancel(str(body.get("task_id") or "all"))
+                except CodingError as e:
+                    raise ApiError(400, str(e))
+                return self.send_json(200, res)
             if path == "/api/live/voice":
                 try:
                     voice = gemini_live.save_voice(str(self.read_json().get("voice") or ""))
                 except ValueError as e:
                     raise ApiError(400, str(e))
                 return self.send_json(200, {"ok": True, "voice": voice})
+            if path == "/api/operator/model":
+                body = self.read_json()
+                try: selected = OPERATOR_MODELS.select(body.get("model"))
+                except CodingError as e: raise ApiError(400, str(e))
+                return self.send_json(200, {"ok": True, "model": selected})
             if path == "/api/live/model":
                 try:
                     model = gemini_live.save_model(str(self.read_json().get("model") or ""))

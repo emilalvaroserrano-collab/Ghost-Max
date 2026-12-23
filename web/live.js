@@ -1,6 +1,19 @@
 window.MaxLive = (onEvent) => {
   const $ = id => document.getElementById(id);
   let socket, audio, output, mic, stream, key = "", playAt = 0, generation = 0, label = "Gemini Live";
+  // One live session can be a voice call, text-only, or both. Only a voice call shows call UI;
+  // these state events let the mobile/desktop controllers follow the real lifecycle without
+  // opening a second connection or duplicating capture/playback.
+  let callVoice = false, voiceStartedAt = null, voicePhase = "idle", stopReason = "", lastEndReason = "";
+  function snapshot() {
+    return { voiceCall: callVoice, active: wanted, phase: voicePhase, micWanted, micOn: !!(stream && micWanted),
+      speakerOn, startedAt: voiceStartedAt, reason: lastEndReason || stopReason || "", label };
+  }
+  function notify() {
+    const s = snapshot();
+    window.MaxLiveState = s;
+    try { window.dispatchEvent(new CustomEvent("max:live-state", { detail: s })); } catch (_) {}
+  }
   // The session stays wanted until the user confirms Stop: backgrounding, sleep or a dropped
   // connection only pause it, and it reconnects (with the mic, if it was on) automatically.
   // Errors that retrying cannot fix: stop and tell the user instead of reconnecting forever.
@@ -9,7 +22,7 @@ window.MaxLive = (onEvent) => {
   // fallback for errors that never reached the server (e.g. the page's own checks).
   const isFatal = (error) => typeof error?.fatal === "boolean" ? error.fatal : FATAL.test(error?.message || "");
   const CLOSE_FATAL = 4001;
-  let wanted = false, micWanted = false, retry = 0, retryTimer = null, wakeLock = null, keepAlive = null;
+  let wanted = false, micWanted = false, retry = 0, retryTimer = null, wakeLock = null, keepAlive = null, endedByServer = false;
   // Gemini session-resumption handle: a reconnect sends it back so the conversation continues.
   let resumeHandle = null, outRate = 24000, micAt16k = true;
   const playing = new Set();
@@ -18,15 +31,27 @@ window.MaxLive = (onEvent) => {
   function setSpeaker(enabled) {
     speakerOn = enabled;
     if (!enabled) silence();
-    speaker.title = enabled ? "Mute Max" : "Unmute Max";
-    speaker.setAttribute("aria-label", speaker.title);
-    speaker.setAttribute("aria-pressed", String(enabled));
+    const title = enabled ? "Mute Max" : "Unmute Max";
     const sound = enabled
       ? "M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"
       : "M16 9l6 6m0-6-6 6";
-    speaker.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="${sound}"/></svg>`;
+    const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="${sound}"/></svg>`;
+    if (speaker) {
+      speaker.title = title;
+      speaker.setAttribute("aria-label", title);
+      speaker.setAttribute("aria-pressed", String(enabled));
+      speaker.innerHTML = icon;
+    }
+    document.querySelectorAll("[data-max-speaker]").forEach(b => {
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      b.setAttribute("aria-pressed", String(enabled));
+      const slot = b.querySelector(".speaker-icon");
+      if (slot) slot.innerHTML = icon;
+    });
+    notify();
   }
-  speaker.onclick = () => setSpeaker(!speakerOn);
+  if (speaker) speaker.onclick = () => setSpeaker(!speakerOn);
   setSpeaker(false);
   const status = text => $("liveStatus").textContent = text;
   let sharing = true;
@@ -120,6 +145,7 @@ window.MaxLive = (onEvent) => {
     releaseMic();
     status(`${label} · Mic off`);
     mediaState();
+    notify();
   }
 
   // -- keep running in the background -----------------------------------------------
@@ -180,15 +206,23 @@ window.MaxLive = (onEvent) => {
     audio = null;
   }
   function end() {
+    const endedVoice = callVoice || voicePhase === "connecting" || voicePhase === "connected" || voicePhase === "reconnecting";
+    lastEndReason = stopReason || "ended";
     wanted = false;
     micWanted = false;
     resumeHandle = null;
+    endedByServer = false;
+    callVoice = false;
+    voiceStartedAt = null;
+    voicePhase = endedVoice ? "ended" : "idle";
     teardown();
     wakeLock?.release?.();
     wakeLock = null;
     $("liveEnd").classList.add("hidden");
     status("Gemini Live · " + label);
     mediaState();
+    notify();
+    stopReason = "";
     onEvent({kind:"done"});
   }
   async function stop() {
@@ -221,6 +255,8 @@ window.MaxLive = (onEvent) => {
   // -- connection -----------------------------------------------------------------------
   function reconnect(now, why) {
     if (!wanted) return;
+    voicePhase = "reconnecting";
+    notify();
     clearTimeout(retryTimer);
     closeSocket();
     releaseMic();
@@ -285,6 +321,13 @@ window.MaxLive = (onEvent) => {
         if (ws !== socket) return;
         if (typeof e.data !== "string") return play(e.data);
         const msg = JSON.parse(e.data);
+        if (msg.kind === "ended") {
+          // The server ended the live session on purpose (e.g. "stop listening"): do not reconnect.
+          endedByServer = true;
+          stopReason = "server";
+          end();
+          return;
+        }
         if (msg.kind === "resume") {
           resumeHandle = msg.handle;
           return;
@@ -295,8 +338,14 @@ window.MaxLive = (onEvent) => {
         }
         if (msg.kind === "link") {
           // The server is reconnecting to Gemini on its own; this tab's connection stays up.
-          if (msg.state === "reconnecting") status(`Gemini connection lost (${msg.reason}) · reconnecting ${msg.attempt}/${msg.of}…`);
-          else status(`${label} · ${msg.state === "resumed" ? "Reconnected" : "Reconnected (new session)"} · ${micWanted ? "Listening" : "Mic off"}`);
+          if (msg.state === "reconnecting") {
+            status(`Gemini connection lost (${msg.reason}) · reconnecting ${msg.attempt}/${msg.of}…`);
+            voicePhase = "reconnecting";
+          } else {
+            status(`${label} · ${msg.state === "resumed" ? "Reconnected" : "Reconnected (new session)"} · ${micWanted ? "Listening" : "Mic off"}`);
+            if (wanted) voicePhase = callVoice ? "connected" : "connected";
+          }
+          notify();
           console.info("[Gemini Live] link", msg);
           return;
         }
@@ -320,7 +369,12 @@ window.MaxLive = (onEvent) => {
           outRate = msg.out_rate || 24000;
           if (msg.model) label = msg.model.replace(/^models\//, "");
           status(`${label} · ${micWanted ? "Listening" : "Mic off"}`);
+          if (callVoice) {
+            if (!voiceStartedAt) voiceStartedAt = Date.now();
+            voicePhase = "connected";
+          }
           mediaState();
+          notify();
           resolve();
         } else if (msg.kind === "error" && !ready) {
           clearTimeout(timeout);
@@ -334,6 +388,7 @@ window.MaxLive = (onEvent) => {
       };
       ws.onclose = (e) => {
         clearTimeout(timeout);
+        if (endedByServer) { endedByServer = false; return; }
         const why = e.reason || serverError?.text || `connection closed (code ${e.code})`;
         const fatal = e.code === CLOSE_FATAL || serverError?.fatal === true;
         console.warn(`[Gemini Live] closed code=${e.code} clean=${e.wasClean} reason=${e.reason || "-"}`);
@@ -388,15 +443,25 @@ window.MaxLive = (onEvent) => {
     // A track ending (e.g. the OS took the mic) is not a stop: reacquire it when possible.
     media.getAudioTracks()[0].onended = () => { releaseMic(); if (wanted && micWanted) setTimeout(() => startMic(generation).catch(() => {}), 1500); };
     micWanted = true;
+    callVoice = true;
+    if (!voiceStartedAt) voiceStartedAt = Date.now();
+    voicePhase = "connected";
     $("micButton").classList.add("recording");
     status("Listening · Click mic to mute");
     mediaState();
+    notify();
   }
 
   let opening = false;
   async function run(text) {
     if (opening) return;
     if (!text && stream) return mute();
+    if (!text) {
+      lastEndReason = "";
+      callVoice = true;
+      if (voicePhase !== "reconnecting") voicePhase = "connecting";
+      notify();
+    }
     opening = true;
     const id = generation;
     try {
@@ -419,5 +484,6 @@ window.MaxLive = (onEvent) => {
       }
     } finally { opening = false; }
   }
-  return {run, end: stop, stop, forceEnd: end, silence, active: () => wanted};
+  return {run, end: stop, stop, forceEnd: end, silence, active: () => wanted,
+    state: () => snapshot(), toggleSpeaker: () => setSpeaker(!speakerOn)};
 };

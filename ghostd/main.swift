@@ -373,7 +373,7 @@ final class Safety {
 
     /// Bind typing to the app (and window) that has focus now. Returns an error if
     /// `expect` is given and a different app is frontmost.
-    func bindFocus(expect: String) -> String? {
+    func bindFocus(expect: String, expectWindow: String = "") -> String? {
         let front = frontmostAppInfo()
         // Keyboard focus is the truth (Spotlight and similar panels take it without becoming frontmost).
         let target = axFocusedAppPid() ?? front.pid
@@ -392,6 +392,13 @@ final class Safety {
             }
         }
         let win = axFocusedWindow(target)
+        let wantWin = expectWindow.trimmingCharacters(in: .whitespaces).lowercased()
+        if !wantWin.isEmpty {
+            let title = win.map { axTitleOf($0) } ?? ""
+            if !title.lowercased().contains(wantWin) {
+                return "refusing to type: focused window is \"\(title)\", not \"\(expectWindow)\"."
+            }
+        }
         lock.lock()
         focusPid = target
         focusIsFront = target == front.pid
@@ -2463,6 +2470,13 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
         return ["ok": true, "x": p.x, "y": p.y]
 
     case "move":
+        let mWant = (a["expect_app"] as? String) ?? ""
+        let mWin = (a["expect_window"] as? String) ?? ""
+        if !mWant.isEmpty || !mWin.isEmpty {
+            if let err = Safety.shared.bindFocus(expect: mWant, expectWindow: mWin) {
+                return ["ok": false, "error": err, "focus_mismatch": true]
+            }
+        }
         let p = CGPoint(x: num(a, "x"), y: num(a, "y"))
         if (a["human"] as? NSNumber)?.boolValue == true {
             humanMove(to: p, speed: num(a, "speed", 1.0))
@@ -2482,6 +2496,14 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
         return ["ok": true, "x": p.x, "y": p.y]
 
     case "click":
+        let cWant = (a["expect_app"] as? String) ?? ""
+        let cWin = (a["expect_window"] as? String) ?? ""
+        if !cWant.isEmpty || !cWin.isEmpty {
+            if let err = Safety.shared.bindFocus(expect: cWant, expectWindow: cWin) {
+                return ["ok": false, "error": err.replacingOccurrences(of: "refusing to type", with: "refusing to click"),
+                        "focus_mismatch": true]
+            }
+        }
         let button = (a["button"] as? String) ?? "left"
         let count = max(1, Int(num(a, "count", 1)))
         let human = (a["human"] as? NSNumber)?.boolValue ?? false
@@ -2529,6 +2551,14 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
         guard let from = pointArg(a["from"]), let to = pointArg(a["to"]) else {
             return ["ok": false, "error": "drag needs from:[x,y] and to:[x,y]"]
         }
+        let dWant = (a["expect_app"] as? String) ?? ""
+        let dWin = (a["expect_window"] as? String) ?? ""
+        if !dWant.isEmpty || !dWin.isEmpty {
+            if let err = Safety.shared.bindFocus(expect: dWant, expectWindow: dWin) {
+                return ["ok": false, "error": err.replacingOccurrences(of: "refusing to type", with: "refusing to drag"),
+                        "focus_mismatch": true]
+            }
+        }
         let button = (a["button"] as? String) ?? "left"
         GhostUI.shared.setDragging(true)
         GhostUI.shared.badge("drag")
@@ -2541,6 +2571,14 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
         return ["ok": true, "x": to.x, "y": to.y]
 
     case "scroll":
+        let scWant = (a["expect_app"] as? String) ?? ""
+        let scWin = (a["expect_window"] as? String) ?? ""
+        if !scWant.isEmpty || !scWin.isEmpty {
+            if let err = Safety.shared.bindFocus(expect: scWant, expectWindow: scWin) {
+                return ["ok": false, "error": err.replacingOccurrences(of: "refusing to type", with: "refusing to scroll"),
+                        "focus_mismatch": true]
+            }
+        }
         let human = (a["human"] as? NSNumber)?.boolValue ?? false
         if let pt = pointArg(a["at"]) {
             if human {
@@ -2566,7 +2604,8 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
 
     case "type":
         let text = (a["text"] as? String) ?? ""
-        if let err = Safety.shared.bindFocus(expect: (a["expect_app"] as? String) ?? "") {
+        if let err = Safety.shared.bindFocus(expect: (a["expect_app"] as? String) ?? "",
+                                             expectWindow: (a["expect_window"] as? String) ?? "") {
             return ["ok": false, "error": err, "focus_mismatch": true]
         }
         if (a["human"] as? NSNumber)?.boolValue == true {
@@ -2609,6 +2648,17 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
     case "clicktext":
         let query = (a["text"] as? String) ?? ""
         if query.isEmpty { return ["ok": false, "error": "clicktext needs text"] }
+        let ctWant = (a["expect_app"] as? String) ?? ""
+        let ctWin = (a["expect_window"] as? String) ?? ""
+        func ctBind() -> [String: Any]? {
+            if ctWant.isEmpty && ctWin.isEmpty { return nil }
+            if let err = Safety.shared.bindFocus(expect: ctWant, expectWindow: ctWin) {
+                return ["ok": false, "error": err.replacingOccurrences(of: "refusing to type", with: "refusing to click"),
+                        "focus_mismatch": true]
+            }
+            return nil
+        }
+        if let bad = ctBind() { return bad }
         let res = ocrItems(region: regionArg(a))
         guard res["ok"] as? Bool == true, let items = res["items"] as? [[String: Any]] else { return res }
         let exact = (a["exact"] as? NSNumber)?.boolValue ?? false
@@ -2622,6 +2672,10 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
         if let o = a["offset"] as? [Any], o.count >= 2 {
             tx += (o[0] as? NSNumber)?.doubleValue ?? 0
             ty += (o[1] as? NSNumber)?.doubleValue ?? 0
+        }
+        if let bad = ctBind() { return bad }
+        if !Safety.shared.checkpoint() {
+            return ["ok": false, "error": "focus or safety changed before click", "focus_mismatch": true]
         }
         let button = (a["button"] as? String) ?? "left"
         let count = max(1, Int(num(a, "count", 1)))
@@ -2673,8 +2727,10 @@ func execute(_ cmd: String, _ a: [String: Any]) -> [String: Any] {
 
     case "key":
         let keys = (a["keys"] as? String) ?? ""
-        if let want = a["expect_app"] as? String, !want.isEmpty {
-            if let err = Safety.shared.bindFocus(expect: want) {
+        let kWant = (a["expect_app"] as? String) ?? ""
+        let kWin = (a["expect_window"] as? String) ?? ""
+        if !kWant.isEmpty || !kWin.isEmpty {
+            if let err = Safety.shared.bindFocus(expect: kWant, expectWindow: kWin) {
                 return ["ok": false, "error": err.replacingOccurrences(of: "refusing to type", with: "refusing to press keys"),
                         "focus_mismatch": true]
             }

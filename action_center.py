@@ -20,7 +20,7 @@ READ_ONLY = frozenset({
     "remember", "recall", "forget", "recent_conversation",
 })
 # Calls that only orchestrate other (individually gated) calls.
-META = frozenset({"run_routine", "stop_schedule"})
+META = frozenset({"run_routine", "stop_schedule", "delegate_coding", "coding_status", "coding_cancel"})
 
 MODES = ("off", "risky", "all", "paused")
 MODE_HELP = {
@@ -127,6 +127,9 @@ def assess(tool, args, ctx=None):
         src = str(args.get("source", ""))
         kind = "an unpacked extension from " + src if src.startswith(("/", "~", ".")) or args.get("unpacked") else "Chrome extension " + src
         reasons.append("installs %s (extensions can read and change data on websites)" % kind[:120])
+    elif tool == "delegate_coding_edit":
+        reasons.append("allows OpenCode to edit files in %s: %s" % (args.get("workspace", ""),
+                                                                    str(args.get("objective", ""))[:120]))
     elif tool == "open_app":
         app = str(args.get("app", "")).lower()
         target = str(args.get("target", "")).lower()
@@ -162,6 +165,10 @@ def summarize(tool, args):
         return "press %s" % a.get("keys", "")
     if tool == "scroll":
         return "scroll dy=%s dx=%s" % (a.get("dy"), a.get("dx", 0))
+    if tool in ("delegate_coding", "delegate_coding_edit"):
+        return "OpenCode coding (%s): %s" % (a.get("mode", "read-only"), str(a.get("objective", ""))[:80])
+    if tool in ("coding_status", "coding_cancel"):
+        return "%s %s" % (tool.replace("_", " "), a.get("task_id", ""))
     if tool == "open_app":
         return "open %s" % " ".join(str(x) for x in (a.get("app"), a.get("target")) if x)
     if tool == "focus_app":

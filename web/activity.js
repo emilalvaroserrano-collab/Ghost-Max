@@ -734,6 +734,15 @@
     stopBtn.setAttribute("aria-label", safety.stopped ? "Max is stopped. Resume Max"
       : "Emergency stop: stop Max now");
     document.body.classList.toggle("gx-is-stopped", safety.stopped);
+    document.querySelectorAll("[data-gx-call-stop]").forEach((b) => {
+      b.classList.toggle("call-stop-stopped", safety.stopped);
+      b.classList.toggle("call-stop-busy", safety.busy && !safety.stopped);
+      b.setAttribute("aria-label", safety.stopped ? "Max is stopped. Resume Max" : "Emergency stop: stop Max now");
+      b.title = safety.stopped ? "Max is stopped — resume Max" : "Stop Max now (Esc)";
+      const lab = b.querySelector(".call-stop-label");
+      if (lab) lab.textContent = safety.stopped ? "Resume" : "Stop";
+    });
+    window.dispatchEvent(new CustomEvent("gx:safety", { detail: { ...safety } }));
     if (confirmDlg.open) {  // state changed elsewhere while the dialog was open
       if (confirmBtn.value === "stop" && safety.stopped) confirmDlg.close("done");
       else if (confirmBtn.value === "resume" && !safety.stopped) confirmDlg.close("done");

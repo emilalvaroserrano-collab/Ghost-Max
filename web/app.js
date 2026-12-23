@@ -4,11 +4,13 @@
 
   const $ = (id) => document.getElementById(id);
   const STORE_MODEL = "ghost.model.v2";
+  const STORE_MODE = "ghost.mode.v1";
   const liveModel = {providerID:"gemini-live", modelID:"gemini-live-1", name:"Gemini Live", provider:"Google · pick model in the live bar", tools:true, vision:true, audio:true, variants:[]};
-  const isLive = () => state.model?.providerID === liveModel.providerID;
+  const isLive = () => state.mode === "live";
   const STORE_SESSION = "ghost.session.v1";
 
   const state = {
+    mode: (() => { try { return localStorage.getItem(STORE_MODE) === "text" ? "text" : "live"; } catch (_) { return "live"; } })(),
     models: [],
     model: null,
     defaultModel: null,
@@ -43,7 +45,7 @@
     transcribing: false,
   };
 
-  const GHOST_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.8c-6.3 0-10.4 4.8-10.4 11.5v12.9c0 1 1.1 1.6 1.9 1l2.7-2 2.7 2.5c.6.6 1.6.6 2.2 0l2.9-2.7 2.9 2.7c.6.6 1.6.6 2.2 0l2.7-2.5 2.7 2c.8.6 1.9 0 1.9-1V14.3C26.4 7.6 22.3 2.8 16 2.8Z" fill="currentColor"/><circle cx="12.2" cy="14.1" r="1.9" fill="#090b10"/><circle cx="19.8" cy="14.1" r="1.9" fill="#090b10"/><path d="M13.2 19.2c1.7 1.2 4.1 1.2 5.8 0" fill="none" stroke="#090b10" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  const MAX_ORB_AVATAR = `<img class="max-chat-orb" src="/icon.svg?v=amber-motion" alt="" aria-hidden="true">`;
 
   // -----------------------------------------------------------------------
   // Utilities
@@ -144,6 +146,7 @@
 
   let live, fragment;
   function liveEvent(msg) {
+    window.dispatchEvent(new CustomEvent("max:live-event", { detail: msg }));
     if (msg.kind === "done" || msg.kind === "interrupt") {
       fragment = null;
       setBusy(false);
@@ -175,8 +178,7 @@
   async function init() {
     live = window.MaxLive(liveEvent);
     api("/api/live").then(info => $("liveKey").classList.toggle("hidden", info.configured)).catch(()=>{});
-    state.models = [liveModel];
-    setModel({providerID:liveModel.providerID,id:liveModel.modelID},{persist:false});
+    state.models = [];
     updateComposerState();
     resizeInput();
     await refreshStatus();
@@ -304,9 +306,9 @@
 
   async function loadModels() {
     const data = await api("/api/models");
-    state.models = [liveModel, ...(data.data || [])];
+    state.models = (data.data || []).filter((m) => m && m.providerID !== liveModel.providerID);
     state.defaultModel = data.default || null;
-    state.recommended = {providerID:liveModel.providerID,id:liveModel.modelID};
+    state.recommended = data.recommended || data.default || null;
     state.recent = data.recent || [];
     if (!$("modelModal").classList.contains("hidden")) renderModelList();
   }
@@ -322,21 +324,22 @@
       if (!ref) return null;
       return state.models.find((m) => m.providerID === ref.providerID && m.modelID === (ref.id || ref.modelID)) || null;
     };
+    const selected = stored && stored.providerID !== liveModel.providerID ? stored : null;
     const chosen =
-      find(stored) ||
+      find(selected) ||
       find(state.recommended) ||
       find(state.defaultModel) ||
       state.models.find((m) => m.tools) ||
       state.models[0] ||
       null;
     if (!chosen) {
-      if (stored) setModel(stored, { persist: false });
-      updateModelUI();
+      if (selected) setModel(selected, { persist: false });
+      else updateModelUI();
       return;
     }
     const variant =
-      stored && stored.variant && chosen.variants && chosen.variants.includes(stored.variant)
-        ? stored.variant
+      selected && selected.variant && chosen.variants && chosen.variants.includes(selected.variant)
+        ? selected.variant
         : chosen.variant;
     setModel({ providerID: chosen.providerID, id: chosen.modelID, variant }, { persist: false });
   }
@@ -358,21 +361,24 @@
   }
 
   function updateModelUI() {
+    document.body.classList.toggle("mode-live", isLive());
+    document.body.classList.toggle("mode-text", !isLive());
     $("liveBar").classList.toggle("hidden", !isLive());
-    $("privacyHint").textContent = isLive() ? "Gemini Live sends speech, messages and requested screen data to Google." : "Audio stays local. Sent text and screen data may reach your provider.";
+    $("privacyHint").textContent = isLive() ? "Voice, messages and requested screen data are sent to Google." : "Audio stays local. Sent text and screen data may reach your provider.";
     const info = modelInfo(state.model);
     const name = info ? info.name : (state.model ? state.model.id : "Choose a model");
     const meta = info
       ? [info.provider, formatContext(info.context) + " ctx", info.free ? "free" : "paid"].join(" · ")
       : (state.model ? state.model.providerID : "No model selected");
     $("modelName").textContent = name;
-    $("modelMeta").textContent = isLive() ? "Google · Live API" : meta + (info && !info.tools ? " · no tools" : "");
+    $("modelMeta").textContent = (isLive() ? "Operator · " : "") + meta + (info && !info.tools ? " · no tools" : "");
     $("modelTop").textContent = name;
+    $("speaker").classList.toggle("hidden", !isLive());
     const dot = $("modelDot");
     dot.className = "model-dot" + (info ? (info.free ? " free" : " paid") : "");
     const title = info
-      ? `${info.name} — ${info.provider} · ${formatContext(info.context)} context · ${info.free ? "free" : "paid"}${info.tools ? " · tools" : " · no tools"}`
-      : "Choose an OpenCode model";
+      ? `Operator model: ${info.name} — ${info.provider} · ${formatContext(info.context)} context · ${info.free ? "free" : "paid"}${info.tools ? " · tools" : " · no tools"}`
+      : "Choose an OpenCode operator model";
     $("modelButton").title = title;
     $("modelTop").title = title;
   }
@@ -396,7 +402,7 @@
     $("freeOnly").checked = false;
     renderModelList();
     $("modelModal").classList.remove("hidden");
-    setTimeout(() => $("modelSearch").focus(), 50);
+    if (!matchMedia("(max-width: 760px)").matches) setTimeout(() => $("modelSearch").focus(), 50);
   }
 
   function closeModelModal() {
@@ -504,36 +510,35 @@
     }
   }
 
+  async function syncSessionModel() {
+    if (!state.sessionID || isLive() || !state.model) return;
+    try {
+      await api("/api/model", {
+        method: "POST",
+        body: JSON.stringify({ sessionID: state.sessionID, model: state.model }),
+      });
+    } catch (_) {}
+  }
+
   async function applyModel() {
     const m = state.pendingModel;
-    if (!m) return;
+    if (!m || m.providerID === liveModel.providerID) return;
     const ref = { providerID: m.providerID, id: m.modelID };
     if (state.pendingVariant) ref.variant = state.pendingVariant;
     $("useModel").disabled = true;
     try {
-      if (isLive() !== (m === liveModel)) {
-        if (isLive() && live.active() && !(await live.stop())) {
-          $("useModel").disabled = false;
-          return;
-        }
-        state.eventSource?.close();
-        state.sessionID = state.session = null;
-        state.items = [];
-        render();
-      } else if (state.sessionID) {
-        await api("/api/model", {
-          method: "POST",
-          body: JSON.stringify({ sessionID: state.sessionID, model: ref }),
-        });
-      }
+      // Operator-model change only. It never calls /api/live/model, never stops or reopens the
+      // Gemini Live session, never clears chat, and never changes mic/speaker state.
       setModel(ref);
+      await syncSessionModel();
       closeModelModal();
-      toast("Model: " + m.name, "success");
+      window.dispatchEvent(new CustomEvent("max:model-changed", { detail: { model: ref, mode: state.mode, target: "operator" } }));
+      toast("Operator model: " + m.name, "success");
       if (!m.tools) {
         toast("This model has no tool support, so it may not be able to control your Mac.", "warn", 7000);
       }
     } catch (e) {
-      toast("Could not switch model: " + e.message, "error", 7000);
+      toast("Could not switch operator model: " + e.message, "error", 7000);
     } finally {
       $("useModel").disabled = false;
     }
@@ -553,11 +558,13 @@
         const res = await api("/api/session/" + encodeURIComponent(sid));
         state.session = res.data;
         state.sessionID = sid;
-        if (state.session && state.session.model) {
+        if (!state.model && state.session && state.session.model) {
           setModel(state.session.model, { persist: true });
         }
         await loadMessages();
+        await syncSessionModel();
         updateSessionTitle();
+        window.dispatchEvent(new CustomEvent("max:session-changed", { detail: { id: sid, title: state.session?.title || "" } }));
         return;
       } catch (_) {
         try {
@@ -586,6 +593,7 @@
     updateSessionTitle();
     render();
     connectEvents();
+    window.dispatchEvent(new CustomEvent("max:session-changed", { detail: { id: state.sessionID, title: state.session?.title || "" } }));
   }
 
   async function newChat() {
@@ -677,6 +685,7 @@
 
   function handleEvent(ev) {
     if (!ev || typeof ev !== "object") return;
+    window.dispatchEvent(new CustomEvent("max:session-event", { detail: ev }));
     state.lastEvent = Date.now();
     const type = ev.type || "";
     const d = ev.data && typeof ev.data === "object" ? ev.data : {};
@@ -949,20 +958,64 @@
     updateSessionTitle();
   }
 
+  const messageLikes = new Set();
+  try { for (const k of JSON.parse(localStorage.getItem("max.message-likes.v1") || "[]")) messageLikes.add(k); } catch (_) {}
+  function messageKey(item) {
+    let h = 2166136261;
+    for (const c of String(item.text || "")) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+    return String(state.sessionID || "live") + ":" + String(item.id || h >>> 0);
+  }
+  function actionButton(label, svg, callback) {
+    const b = el("button", "message-action");
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>`;
+    b.addEventListener("click", callback);
+    return b;
+  }
+  function messageActions(item) {
+    const actions = el("div", "message-actions");
+    actions.appendChild(actionButton("Copy message", '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', () => copyMessageText(item.text)));
+    if (item.kind === "assistant") {
+      const key = messageKey(item);
+      const like = actionButton("Like response", '<path d="M7 10v10H3V10zM7 10l5-7a2 2 0 0 1 2 3l-1 4h6a2 2 0 0 1 2 2l-2 6a2 2 0 0 1-2 2H7"/>', () => {
+        if (messageLikes.has(key)) messageLikes.delete(key); else messageLikes.add(key);
+        like.setAttribute("aria-pressed", String(messageLikes.has(key)));
+        try { localStorage.setItem("max.message-likes.v1", JSON.stringify([...messageLikes].slice(-500))); } catch (_) {}
+      });
+      like.setAttribute("aria-pressed", String(messageLikes.has(key)));
+      actions.append(like);
+      const i = state.items.indexOf(item);
+      const previous = state.items.slice(0, Math.max(0, i)).reverse().find(t => t.kind === "user" && t.text?.trim());
+      if (previous) actions.append(actionButton("Redo response (review prompt)", '<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>', () => {
+        const input = $("input");
+        if (input.value.trim() && input.value !== previous.text) { toast("Finish or clear your current draft first.", "warn"); return; }
+        input.value = previous.text;
+        resizeInput(); updateComposerState(); input.focus();
+        toast("Previous prompt ready to resend.", "info");
+      }));
+    }
+    return actions;
+  }
+
   function renderItem(item, openTools) {
     if (item.kind === "user") {
       const row = el("div", "msg user");
-      row.appendChild(el("div", "bubble", item.text));
+      const body = el("div", "user-body");
+      body.append(el("div", "bubble", item.text), messageActions(item));
+      row.appendChild(body);
       return row;
     }
     if (item.kind === "assistant") {
       if (!item.text || !item.text.trim()) return null;
       const row = el("div", "msg assistant");
       const av = el("div", "avatar");
-      av.innerHTML = GHOST_SVG;
+      av.innerHTML = MAX_ORB_AVATAR;
       row.appendChild(av);
       const body = el("div", "assistant-body");
       body.appendChild(el("div", "assistant-text", item.text));
+      body.appendChild(messageActions(item));
       row.appendChild(body);
       return row;
     }
@@ -1406,6 +1459,79 @@
   // -----------------------------------------------------------------------
   // Bindings
   // -----------------------------------------------------------------------
+
+  async function copyMessageText(text) {
+    if (!text) { toast("No message to copy.", "warn"); return; }
+    try { await navigator.clipboard.writeText(text); toast("Message copied", "success"); }
+    catch (_) {
+      const previous = document.activeElement, field = document.createElement("textarea");
+      field.value = text; field.setAttribute("readonly", "");
+      Object.assign(field.style, { position: "fixed", top: "0", left: "-9999px" });
+      document.body.append(field); field.select(); let copied = false;
+      try { copied = document.execCommand("copy"); } catch (_) {} finally { field.remove(); previous?.focus({ preventScroll: true }); }
+      toast(copied ? "Message copied" : "Clipboard unavailable. Try again in your browser.", copied ? "success" : "warn");
+    }
+  }
+
+  async function openSession(id) {
+    if (!id || id === state.sessionID) return;
+    if (state.busy) { toast("Wait for the current task to finish before switching sessions.", "warn"); return; }
+    if (isLive()) { toast("Switch to Text only to open saved sessions.", "warn"); return; }
+    if (state.recording || state.transcribing || state.openingMic) return;
+    try {
+      const res = await api("/api/session/" + encodeURIComponent(id));
+      state.eventSource?.close();
+      state.eventSource = null;
+      state.session = res.data;
+      state.sessionID = id;
+      state.items = [];
+      if (!state.model && state.session && state.session.model) setModel(state.session.model, { persist: true });
+      try { localStorage.setItem(STORE_SESSION, id); } catch (_) {}
+      await syncSessionModel();
+      updateSessionTitle();
+      render();
+      connectEvents();
+      await loadMessages();
+      updateSessionTitle();
+      window.dispatchEvent(new CustomEvent("max:session-changed", { detail: { id, title: state.session?.title || "" } }));
+      toast("Session opened", "success", 2200);
+    } catch (e) {
+      toast("Could not open session: " + e.message, "error", 7000);
+    }
+  }
+
+  async function setMode(mode) {
+    mode = mode === "text" ? "text" : "live";
+    if (mode === state.mode) return true;
+    if (state.recording || state.openingMic || state.transcribing) { toast("Stop recording first.", "warn"); return false; }
+    if (state.busy) { toast("Wait for the current task to finish before switching modes.", "warn"); return false; }
+    if (mode === "text" && !state.model) { toast("Choose an operator model first.", "warn"); return false; }
+    if (state.mode === "live" && live.active() && !(await live.stop())) return false;
+    state.eventSource?.close();
+    state.eventSource = null;
+    state.sessionID = state.session = null;
+    state.items = [];
+    render();
+    state.mode = mode;
+    try { localStorage.setItem(STORE_MODE, mode); } catch (_) {}
+    updateModelUI();
+    updateComposerState();
+    if (mode === "text") {
+      try { await restoreSession(); } catch (e) { toast("Could not start a text session: " + e.message, "error", 7000); }
+    }
+    window.dispatchEvent(new CustomEvent("max:model-changed", { detail: { model: state.model, mode, target: "mode" } }));
+    toast("Mode: " + (mode === "live" ? "Spoken realtime" : "Text only"), "success");
+    return true;
+  }
+
+  window.MaxApp = {
+    openSession,
+    setMode,
+    openModel: openModelModal,
+    getModel: () => ({ ref: state.model, info: modelInfo(state.model), live: isLive(), mode: state.mode }),
+    active: () => !!(live && live.active()),
+    stopLive: () => live ? live.end() : Promise.resolve(false),
+  };
 
   function bindEvents() {
     $("newChat").addEventListener("click", newChat);

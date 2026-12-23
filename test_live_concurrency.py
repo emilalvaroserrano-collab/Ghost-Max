@@ -118,6 +118,11 @@ class FakeSession:
                 yield await self.events.get()
         return gen()
 
+    async def user(self, text="Max, go ahead"):
+        await self.events.put(NS(tool_call_cancellation=None, tool_call=None, server_content=NS(
+            interrupted=False, input_transcription=NS(text=text), output_transcription=None,
+            model_turn=None, turn_complete=False, interaction_status=None)))
+
     async def tool_call(self, *calls):
         await self.events.put(NS(tool_call_cancellation=None, server_content=None,
                                  tool_call=NS(function_calls=[NS(id=i, name=n, args=a) for i, n, a in calls])))
@@ -178,6 +183,7 @@ async def scenario():
     await asyncio.sleep(0.05)
 
     # 1. A 5-step desktop task is acknowledged immediately, not after ~2 s of work.
+    await sess.user()
     t_call = await sess.tool_call(("c1", "click", {"x": 100, "y": 100}), ("c2", "type_text", {"text": "draft", "app": "Code"}),
                                   ("c3", "press_key", {"keys": "enter", "app": "Code"}), ("c4", "click", {"x": 200, "y": 200}),
                                   ("c5", "click", {"x": 300, "y": 300}))
@@ -208,7 +214,11 @@ async def scenario():
     check("mic audio forwarded during task (40 chunks)", max(lat) < 60 and len(sess.audio_in) >= 40,
           "max %.1f ms, avg %.1f ms, task still %s" % (max(lat), sum(lat) / len(lat), "active" if task_running else "done"))
 
+    # 3b. Silent progress context is sent while the task is still running (before the next user turn).
+    await wait_for(lambda: any(not tc and ("progress" in txt or "step" in txt) for _, txt, tc in sess.context), 3)
+
     # 4. Gemini's speech keeps reaching the browser during the task.
+    await sess.user()
     t_say = await sess.say()
     await wait_for(lambda: any(t >= t_say and m.get("text", "").strip() == "ok" for t, m in br.json_events("assistant")), 1)
     t_reply = next((t for t, m in br.json_events("assistant") if t >= t_say and m.get("text", "").strip() == "ok"), None)
@@ -301,6 +311,7 @@ async def scenario():
 
     # 14. The voice connection drops mid-task: nothing it started keeps driving the desktop.
     await wait_for(lambda: not gemini_live.TASKS.busy(), 20)
+    await sess.user()
     await sess.tool_call(*[("z%d" % i, "click", {"x": 600 + i, "y": 600}) for i in range(8)])
     await wait_for(lambda: response_for(sess, "z7")[0], 1)
     t5 = response_for(sess, "z7")[1]["task_id"]

@@ -205,6 +205,75 @@ def rnd(v):
     return int(round(f))
 
 
+# -- desktop focus binding --------------------------------------------------------------------
+# Every input action can be tied to the app/window the plan observed. A fresh observation sets
+# the expected focus; a coordinate click/type/scroll refuses if the app changed since then.
+FOCUS_OBS = {"app": "", "window": "", "at": 0.0}
+FOCUS_MAX_AGE = 30.0
+
+
+def remember_focus(app="", window=""):
+    app = str(app or "").strip()
+    if app:
+        FOCUS_OBS.update(app=app, window=str(window or "").strip(), at=time.time())
+
+
+def focus_matches(want, current):
+    w, c = str(want or "").strip().lower(), str(current or "").strip().lower()
+    if not w or not c:
+        return True
+    return w in c or c in w
+
+
+def observe_status():
+    """Best-effort: refresh the last observed frontmost app without breaking an action."""
+    try:
+        st = daemon({"cmd": "status"}, timeout=10)
+    except Exception:
+        return None
+    if isinstance(st, dict) and st.get("ok", True) is not False:
+        remember_focus(st.get("frontmost") or "")
+    return st
+
+
+def resolve_expected_focus(args):
+    app = str_arg(args, "app", "").strip()
+    window = str_arg(args, "window", "").strip()
+    if app and app.lower() != "front":
+        remember_focus(app, window)
+        return app, window
+    if app.lower() == "front":
+        return "", window
+    if FOCUS_OBS["app"] and time.time() - FOCUS_OBS["at"] <= FOCUS_MAX_AGE:
+        return FOCUS_OBS["app"], window or FOCUS_OBS.get("window", "")
+    return "", window
+
+
+def require_focus(expected_app, tool):
+    """Re-check immediately before input. Return the current frontmost app or raise ToolError."""
+    if not expected_app:
+        return ""
+    try:
+        st = daemon({"cmd": "status"}, timeout=10)
+    except Exception as exc:
+        raise ToolError("could not re-check %s focus: %s" % (tool, exc))
+    current = (st or {}).get("frontmost") or ""
+    if current and not focus_matches(expected_app, current):
+        raise ToolError("focus changed from %s to %s before %s; take a fresh screenshot/get_ocr and re-plan."
+                        % (expected_app, current, tool))
+    return current
+
+
+def add_focus_fields(req, args, tool):
+    app, window = resolve_expected_focus(args)
+    require_focus(app, tool)
+    if app:
+        req["expect_app"] = app
+    if window:
+        req["expect_window"] = window
+    return req
+
+
 def png_size(path):
     try:
         with open(path, "rb") as f:
@@ -225,6 +294,7 @@ def fmt_screen(st):
 
 def screenshot_content(region=None, include_cursor=False):
     st = need_ok(daemon({"cmd": "status"}), "could not read screen status")
+    remember_focus(st.get("frontmost") or "")
     main = fmt_screen(st)
     logical_w = float(main.get("w") or 1728)
     logical_h = float(main.get("h") or 1117)
@@ -443,6 +513,7 @@ def t_computer_status(args):
                      "w": rnd(s.get("w", 0)), "h": rnd(s.get("h", 0)),
                      "main": bool(s.get("main"))} for s in st.get("screens", [])],
     }
+    remember_focus(st.get("frontmost") or "")
     return out
 
 
@@ -450,6 +521,7 @@ def t_list_windows(args):
     app = str_arg(args, "app", "")
     all_layers = bool_arg(args, "all_layers", False)
     st, wins = windows_data(app, all_layers)
+    remember_focus(st.get("frontmost") or "")
     return {
         "ok": True,
         "frontmost": st.get("frontmost", ""),
@@ -478,6 +550,7 @@ def t_screenshot(args):
 
 
 def t_get_ocr(args):
+    observe_status()
     region = region_arg(args)
     max_items = int_arg(args, "max_items", 150, 1, 400)
     min_conf = num(args, "min_conf", 0.20, 0.0, 1.0)
@@ -501,6 +574,7 @@ def t_click_text(args):
     offset = point_arg(args, "offset")
     if offset:
         req["offset"] = offset
+    add_focus_fields(req, args, "click_text")
     res = daemon(req, timeout=180)
     if not res.get("ok"):
         msg = res.get("error", "text not found")
@@ -516,6 +590,7 @@ def t_click(args):
            "count": int_arg(args, "count", 1, 1, 3),
            "human": bool_arg(args, "human", True),
            "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    add_focus_fields(req, args, "click")
     res = daemon(req, timeout=180)
     need_ok(res, "click failed")
     return {"ok": True, "x": rnd(res.get("x", x)), "y": rnd(res.get("y", y)),
@@ -528,6 +603,7 @@ def t_move_pointer(args):
     human = bool_arg(args, "human", True)
     req = {"cmd": "move", "x": x, "y": y, "human": human,
            "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    add_focus_fields(req, args, "move_pointer")
     res = need_ok(daemon(req, timeout=180), "move failed")
     return {"ok": True, "x": rnd(res.get("x", x)), "y": rnd(res.get("y", y))}
 
@@ -541,6 +617,7 @@ def t_drag(args):
            "button": str_arg(args, "button", "left"),
            "human": bool_arg(args, "human", True),
            "speed": num(args, "speed", 1.0, 0.25, 4.0)}
+    add_focus_fields(req, args, "drag")
     res = need_ok(daemon(req, timeout=180), "drag failed")
     return {"ok": True, "to": {"x": rnd(res.get("x", tx)), "y": rnd(res.get("y", ty))}}
 
@@ -554,6 +631,7 @@ def t_scroll(args):
            "speed": num(args, "speed", 1.0, 0.25, 4.0)}
     if "x" in args and "y" in args:
         req["at"] = [num(args, "x"), num(args, "y")]
+    add_focus_fields(req, args, "scroll")
     res = daemon(req, timeout=180)
     need_ok(res, "scroll failed")
     return {"ok": True, "dy": dy, "dx": dx, "at": req.get("at")}
@@ -566,7 +644,8 @@ def t_type_text(args):
     app = str_arg(args, "app", "").strip()
     if not app:
         raise ToolError("app is required; focus and verify the intended app first")
-    req = {"cmd": "type", "text": text, "expect_app": str_arg(args, "app", "").strip(),
+    req = {"cmd": "type", "text": text, "expect_app": app,
+           "expect_window": str_arg(args, "window", "").strip(),
            "human": bool_arg(args, "human", True),
            "wpm": num(args, "wpm", 62.0, 12.0, 400.0),
            "typos": num(args, "typos", 0.0, 0.0, 0.3),
@@ -582,7 +661,8 @@ def t_press_key(args):
     app = str_arg(args, "app", "").strip()
     if not app:
         raise ToolError("app is required; focus and verify the intended app first")
-    res = daemon({"cmd": "key", "keys": keys, "expect_app": str_arg(args, "app", "").strip()}, timeout=60)
+    res = daemon({"cmd": "key", "keys": keys, "expect_app": app,
+                  "expect_window": str_arg(args, "window", "").strip()}, timeout=60)
     need_ok(res, "key press failed")
     return {"ok": True, "keys": keys, "app": app, "outcome": "Key events posted; effect unverified. Observe before claiming success."}
 
@@ -774,6 +854,8 @@ TOOLS = [
                            "description": "Optional OCR search region [x,y,w,h]."},
                 "offset": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
                            "description": "Optional [dx,dy] added to the matched center."},
+                "app": {"type": "string", "description": "Expected frontmost app. The click is refused if focus changed to another app."},
+                "window": {"type": "string", "description": "Optional expected window title substring."},
                 "human": {"type": "boolean", "description": "Human-like pointer travel (default true)."},
                 "speed": {"type": "number", "minimum": 0.25, "maximum": 4, "description": "Motion speed multiplier."},
             },
@@ -791,6 +873,8 @@ TOOLS = [
                 "x": {"type": "number"}, "y": {"type": "number"},
                 "button": {"type": "string", "enum": ["left", "right", "middle"]},
                 "count": {"type": "integer", "minimum": 1, "maximum": 3},
+                "app": {"type": "string", "description": "Expected frontmost app. The click is refused if focus changed."},
+                "window": {"type": "string", "description": "Optional expected window title substring."},
                 "human": {"type": "boolean", "description": "Human-like pointer travel (default true)."},
                 "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
             },
@@ -806,6 +890,8 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "x": {"type": "number"}, "y": {"type": "number"},
+                "app": {"type": "string", "description": "Expected frontmost app."},
+                "window": {"type": "string", "description": "Optional expected window title substring."},
                 "human": {"type": "boolean"}, "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
             },
             "required": ["x", "y"],
@@ -822,6 +908,8 @@ TOOLS = [
                 "from_x": {"type": "number"}, "from_y": {"type": "number"},
                 "to_x": {"type": "number"}, "to_y": {"type": "number"},
                 "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                "app": {"type": "string", "description": "Expected frontmost app."},
+                "window": {"type": "string", "description": "Optional expected window title substring."},
                 "human": {"type": "boolean"}, "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
             },
             "required": ["from_x", "from_y", "to_x", "to_y"],
@@ -840,6 +928,8 @@ TOOLS = [
                 "x": {"type": "number", "description": "Optional pointer x to scroll over."},
                 "y": {"type": "number", "description": "Optional pointer y to scroll over."},
                 "unit": {"type": "string", "enum": ["pixel", "line"], "description": "Scroll units (default pixel)."},
+                "app": {"type": "string", "description": "Expected frontmost app."},
+                "window": {"type": "string", "description": "Optional expected window title substring."},
                 "human": {"type": "boolean", "description": "Human-like flicking (default true)."},
                 "speed": {"type": "number", "minimum": 0.25, "maximum": 4},
             },
@@ -856,6 +946,7 @@ TOOLS = [
             "properties": {
                 "text": {"type": "string", "description": "Text to type. Supports newlines and tabs."},
                 "app": {"type": "string", "description": "The app that must be frontmost (name or bundle id substring, e.g. 'Code', 'TextEdit'). Required."},
+                "window": {"type": "string", "description": "Optional expected window title substring; typing is refused if that window is not focused."},
                 "human": {"type": "boolean", "description": "Human-like typing (default true). Use false for long text."},
                 "wpm": {"type": "number", "minimum": 12, "maximum": 400, "description": "Typing speed in words per minute for human mode (default 62)."},
                 "typos": {"type": "number", "minimum": 0, "maximum": 0.3, "description": "Optional typo rate for human mode (default 0)."},
@@ -872,7 +963,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"keys": {"type": "string", "description": "Key combo, e.g. cmd+l or enter."},
-                           "app": {"type": "string", "description": "Required: refuse unless this app is frontmost."}},
+                           "app": {"type": "string", "description": "Required: refuse unless this app is frontmost."},
+                           "window": {"type": "string", "description": "Optional expected window title substring."}},
             "required": ["keys", "app"],
             "additionalProperties": False,
         },
@@ -1020,6 +1112,26 @@ class HttpBackend:
         if not res.get("ok"):
             raise ToolError(res.get("error") or "routine failed to start")
         return res["run"]
+
+    def coding_submit(self, workspace, objective, mode="read-only", session_id=None, source="opencode"):
+        res = self._post("/api/coding/submit", {"workspace": workspace, "objective": objective,
+                                                "mode": mode, "session_id": session_id,
+                                                "source": source}, 90)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "coding delegation failed")
+        return res
+
+    def coding_status(self, task_id=None):
+        res = self._post("/api/coding/status", {"task_id": task_id}, 15)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "could not read coding status")
+        return res
+
+    def coding_cancel(self, task_id="all"):
+        res = self._post("/api/coding/cancel", {"task_id": task_id}, 15)
+        if not res.get("ok"):
+            raise ToolError(res.get("error") or "could not cancel coding task")
+        return res
 
 
 def backend():
@@ -1300,6 +1412,76 @@ def t_recent_conversation(args):
     res = memory_call("recent", limit=int_arg(args, "limit", 20, 1, 100),
                       channel=str_arg(args, "channel", "") or None)
     return {"ok": True, "turns": res["lines"]}
+
+
+# ---------------------------------------------------------------------------
+# OpenCode coding delegation (structured; no VS Code window clicking)
+# ---------------------------------------------------------------------------
+
+def coding_call(method, **body):
+    try:
+        return getattr(backend(), method)(**body)
+    except ConnectionError:
+        raise ToolError("Ghost server is not running, so coding delegation is unavailable.")
+
+
+def t_delegate_coding(args):
+    workspace = str_arg(args, "workspace", "").strip()
+    objective = str_arg(args, "objective", "").strip()
+    mode = str_arg(args, "mode", "read-only").strip().lower() or "read-only"
+    if not workspace:
+        raise ToolError("workspace is required")
+    if not objective:
+        raise ToolError("objective is required")
+    if mode not in ("read-only", "edit"):
+        raise ToolError("mode must be 'read-only' or 'edit'")
+    return coding_call("coding_submit", workspace=workspace, objective=objective, mode=mode,
+                       session_id=str_arg(args, "session_id", "").strip() or None,
+                       source=str_arg(args, "source", "opencode") or "opencode")
+
+
+def t_coding_status(args):
+    return coding_call("coding_status", task_id=str_arg(args, "task_id", "").strip() or None)
+
+
+def t_coding_cancel(args):
+    return coding_call("coding_cancel", task_id=str_arg(args, "task_id", "").strip() or "all")
+
+
+CODING_TOOLS = [
+    {
+        "name": "delegate_coding",
+        "description": ("Delegate a coding job to the real OpenCode worker (do not open or click VS Code). "
+                        "Workspace must be the allowed Ghost-Max workspace. mode 'read-only' uses the plan agent "
+                        "and cannot edit; mode 'edit' requires user approval. Returns a task_id and session_id "
+                        "immediately after OpenCode accepts the prompt. Poll with coding_status; stop with coding_cancel."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": {"type": "string", "description": "Allowed workspace path (Ghost-Max)."},
+            "objective": {"type": "string", "description": "Concrete coding task or read-only lookup."},
+            "mode": {"type": "string", "enum": ["read-only", "edit"], "description": "Default read-only."},
+            "session_id": {"type": "string", "description": "Optional existing worker session id to continue."}},
+            "required": ["workspace", "objective"], "additionalProperties": False},
+        "handler": t_delegate_coding,
+    },
+    {
+        "name": "coding_status",
+        "description": "Progress, result or error of a coding job started with delegate_coding. Omit task_id for recent jobs.",
+        "inputSchema": {"type": "object", "properties": {
+            "task_id": {"type": "string", "description": "Task id from delegate_coding."}},
+            "additionalProperties": False},
+        "handler": t_coding_status,
+    },
+    {
+        "name": "coding_cancel",
+        "description": "Cancel a running coding job (or all with task_id 'all') through OpenCode interrupt. Cancelled jobs never resume.",
+        "inputSchema": {"type": "object", "properties": {
+            "task_id": {"type": "string", "description": "Task id, or 'all'."}},
+            "additionalProperties": False},
+        "handler": t_coding_cancel,
+    },
+]
+TOOLS.extend(CODING_TOOLS)
+TOOLS_BY_NAME.update({t["name"]: t for t in CODING_TOOLS})
 
 
 MEMORY_TOOLS = [

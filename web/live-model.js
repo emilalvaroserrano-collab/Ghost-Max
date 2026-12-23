@@ -18,7 +18,7 @@
           opt.selected = m.id === data.selected;
           return opt;
         }));
-        sel.title = data.ok ? "Gemini Live model" : data.error;
+        sel.title = data.ok ? "Orchestrator Model (Gemini Live)" : data.error;
         sel.dataset.error = data.ok ? "" : "true";
       }
     } catch (_) {

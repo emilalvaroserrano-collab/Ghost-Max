@@ -2,24 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#0c0d12">
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#100d0b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Max">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest?v=amber-app-2">
+  <link rel="icon" href="/max-app-192.png" type="image/png"><link rel="apple-touch-icon" href="/max-app-192.png">
   <title>Max — Quick prompt</title>
   <link rel="stylesheet" href="/meter.css">
   <link rel="stylesheet" href="/activity.css">
   <style>
     *{box-sizing:border-box}
     html{-webkit-text-size-adjust:100%}
-    body{color-scheme:dark;background:#0c0d12;color:#f2f1fa;margin:0;min-height:100dvh;display:grid;place-items:center;font:14px/1.45 system-ui,-apple-system,sans-serif;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
-    main{width:min(520px,calc(100vw - 20px));padding:14px;background:#171820;border:1px solid #30313c;border-radius:21px;box-shadow:0 15px 42px #0004;display:flex;flex-direction:column;min-width:0}
+    body{color-scheme:dark;background:#100d0b;color:#f8f0eb;margin:0;min-height:100dvh;display:grid;place-items:center;font:14px/1.45 system-ui,-apple-system,sans-serif;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+    main{width:min(520px,calc(100vw - 20px));padding:14px;background:#1b1513;border:1px solid #403029;border-radius:21px;box-shadow:0 15px 42px #0004;display:flex;flex-direction:column;min-width:0}
     svg{height:18px;width:18px;flex:none}
-    button{cursor:pointer;border:0;border-radius:10px;background:#2a2b37;color:inherit;padding:9px;font:inherit;display:flex;align-items:center;justify-content:center;min-height:34px;white-space:nowrap;touch-action:manipulation}
+    button{cursor:pointer;border:0;border-radius:10px;background:#352621;color:inherit;padding:9px;font:inherit;display:flex;align-items:center;justify-content:center;min-height:34px;white-space:nowrap;touch-action:manipulation}
     button:disabled{opacity:.45;cursor:default}
     button:hover:enabled{filter:brightness(1.2)}
     #reply:empty,.hidden{display:none!important}
@@ -27,12 +27,12 @@
     /* Top app bar: brand + live status as subtitle, settings on the right. */
     .topbar{display:flex;align-items:center;gap:10px;padding:0 3px 12px;min-width:0}
     .brand{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
-    .brand>svg{color:#c4b5fd;width:28px;height:28px}
+    .brand>svg{color:#ffbc85;width:28px;height:28px}
     .titles{display:flex;flex-direction:column;min-width:0;line-height:1.2}
     .titles strong{font-size:17px;letter-spacing:-.4px}
-    #liveStatus{font-size:12px;color:#a9adbf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #liveStatus{font-size:12px;color:#bda99d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .top-actions{display:flex;align-items:center;gap:6px;flex:none}
-    .icon{width:38px;height:38px;min-height:0;padding:0;border-radius:12px;background:#22232d;text-decoration:none;color:#c9cad8;display:flex;align-items:center;justify-content:center}
+    .icon{width:38px;height:38px;min-height:0;padding:0;border-radius:12px;background:#29201c;text-decoration:none;color:#e3d3ca;display:flex;align-items:center;justify-content:center}
     .icon svg{width:19px;height:19px}
     a.icon:hover{filter:brightness(1.2)}
     .gx-key-btn[data-configured=false]{color:#fbbf24}
@@ -43,21 +43,21 @@
     #reply.error{color:#ffb3be}
 
     /* Composer */
-    form{display:flex;align-items:flex-end;gap:8px;background:#0e0f16;padding:6px 6px 6px 14px;border-radius:22px;border:1px solid #373845}
-    form:focus-within{border-color:#a798e6}
+    form{display:flex;align-items:flex-end;gap:8px;background:#130f0d;padding:6px 6px 6px 14px;border-radius:22px;border:1px solid #4a352b}
+    form:focus-within{border-color:#f49b61}
     textarea{font:inherit;font-size:16px;line-height:21px;flex:1;min-width:0;field-sizing:content;max-height:115px;resize:none;border:0;background:none;outline:none;color:inherit;padding:8px 0;align-self:center}
     form button{width:38px;height:38px;min-height:0;padding:0;border-radius:50%}
-    #send{background:#c0b2ff;color:#18112e}
+    #send{background:#ffb878;color:#241107}
     #micButton.recording{background:#582936;color:#ffb9c4}
 
     /* Model picker + desktop link under the composer */
-    .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 3px 0;font-size:12px;color:#a9adbf}
-    .gx-model-select{min-width:0;max-width:70%;background:#0e0f16;color:#c9cad8;border:1px solid #373845;border-radius:999px;padding:4px 10px;font:inherit;font-size:12px}
-    .meta a{color:#c5bbf3;white-space:nowrap;text-decoration:none}.meta a:hover{text-decoration:underline}
+    .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 3px 0;font-size:12px;color:#bda99d}
+    .gx-model-select{min-width:0;max-width:70%;background:#130f0d;color:#e3d3ca;border:1px solid #4a352b;border-radius:999px;padding:4px 10px;font:inherit;font-size:12px}
+    .meta a{color:#ffc79a;white-space:nowrap;text-decoration:none}.meta a:hover{text-decoration:underline}
 
     /* Bottom toolbar: evenly spaced icon + label tabs, active state shown as a pill behind the icon. */
-    .dock{display:flex;align-items:stretch;gap:2px;margin-top:10px;padding-top:8px;border-top:1px solid #26272f}
-    .dock .tab{flex:1 1 0;min-width:0;flex-direction:column;gap:4px;padding:2px 0 4px;min-height:52px;border-radius:12px;background:none;color:#9aa0b4;font-size:10.5px;line-height:1.1;font-weight:500}
+    .dock{display:flex;align-items:stretch;gap:2px;margin-top:10px;padding-top:8px;border-top:1px solid #342520}
+    .dock .tab{flex:1 1 0;min-width:0;flex-direction:column;gap:4px;padding:2px 0 4px;min-height:52px;border-radius:12px;background:none;color:#b6a59b;font-size:10.5px;line-height:1.1;font-weight:500}
     .dock .tab[aria-pressed]{background:none}
     .dock .tab svg{width:22px;height:22px;padding:4px 10px;box-sizing:content-box;border-radius:999px;transition:background-color .15s,color .15s}
     .dock .tab .lbl,.dock #speaker::after{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
@@ -68,17 +68,17 @@
     .dock #liveEnd{color:#ffb9c4}
     .dock #liveEnd svg{background:#582936}
     .dock .gx-open-btn[data-gx-mode=paused]{color:#ffb3c0}
-    .dock .sep{flex:0 0 1px;margin:8px 2px 14px;background:#30313c}
+    .dock .sep{flex:0 0 1px;margin:8px 2px 14px;background:#403029}
     .dock .tab:active:enabled svg{background:#ffffff14}
     .dock .tab[aria-pressed=true]:active:enabled svg{background:#1d5a4f}
 
     /* Phones: full-screen native app. Top bar, scrolling conversation, composer and tab bar pinned to the
        bottom, safe areas respected, the emergency Stop sits in the top bar (icon only, via [data-gx-estop-slot]). */
     @media (max-width: 600px), (pointer: coarse) and (max-height: 500px){
-      body{display:block;background:#171820}
+      body{display:block;background:#1b1513}
       main{width:100%;height:100dvh;border:0;border-radius:0;box-shadow:none;
         padding:env(safe-area-inset-top) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 2px) calc(env(safe-area-inset-left) + 12px)}
-      .topbar{min-height:60px;padding:10px 12px;margin:0 -12px 8px;border-bottom:1px solid #26272f;background:#171820}
+      .topbar{min-height:60px;padding:10px 12px;margin:0 -12px 8px;border-bottom:1px solid #342520;background:#1b1513}
       #reply{flex:1;min-height:0;max-height:none;font-size:15px;margin:0 2px 10px;overscroll-behavior:contain}
       #reply:empty{display:block!important}
       .dock{margin:8px -12px 0;padding:6px 6px 0}
@@ -88,18 +88,20 @@
     @media (pointer: coarse){
       main:has(textarea:focus) .dock,main:has(textarea:focus) .meta{display:none}
     }
-    html.native body{background:#171820;display:block;min-height:0}
+    html.native body{background:#1b1513;display:block;min-height:0}
     html.native main{width:100%;max-width:none;border:none;border-radius:0;box-shadow:none}
     html.native #reply{max-height:145px}
-  #orbButton{display:none;width:80px;height:80px;padding:0;border:0;border-radius:50%;background:radial-gradient(circle at 32% 25%,#dafa9a 0%,#aadd4d 18%,#78b51c 48%,#4b8313 75%,#203e08 100%);box-shadow:0 0 28px #70b42b55,inset -8px -12px 20px #17390888;cursor:pointer}
+  #orbButton{display:none;width:80px;height:80px;padding:0;border:0;border-radius:50%;background:url(/icon.svg?v=amber-motion) center/contain no-repeat;box-shadow:0 0 24px #ee842b33;cursor:pointer}
   #orbButton:focus-visible{outline:3px solid #fff;outline-offset:5px}
   body.orb-mode main{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:18px;min-height:240px}
   body.orb-mode .topbar,body.orb-mode form,body.orb-mode .meta,body.orb-mode .dock,body.orb-mode #micMeter{display:none!important}
   body.orb-mode #orbButton{display:block;flex:none} body.orb-mode #reply{max-width:42ch;text-align:center;white-space:pre-wrap} body.orb-mode #reply:empty{display:none!important}
   body.orb-mode #reply{min-width:0;text-align:left;line-height:1.4;max-height:2.8em;overflow-y:auto;overflow-wrap:anywhere}
-  body.orb-mode .karaoke-current{color:#c3f48a;font-weight:600}
+  body.orb-mode .karaoke-current{color:#ffd2a3;font-weight:600}
   body.orb-mode main { background: transparent; border: 0; box-shadow: none;}
-  @keyframes orb-breathe { 0%, 100% { transform: scale(1); filter: brightness(1); } 50% { transform: scale(1.1); filter: brightness(1.16); } }
+  @keyframes orb-breathe { 0%,100% { transform:scale(1) rotate(-1deg); } 33% { transform:scale(1.025,.99) rotate(1deg); } 66% { transform:scale(.99,1.025) rotate(-1deg); } }
+  .max-brand-orb { animation:orb-breathe 4.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .max-brand-orb { animation:none; } }
   body.orb-mode #orbButton { animation: orb-breathe 3s ease-in-out infinite; }
   @media (prefers-reduced-motion: reduce) { body.orb-mode #orbButton { animation: none; } }
   </style>
@@ -109,7 +111,7 @@
   <header class="topbar">
     <div class="estop-slot" data-gx-estop-slot></div>
     <div class="brand">
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 21V11a9 9 0 1 1 18 0v10l-4-3-5 4-5-4z"/><g fill="#171820"><circle cx="9" cy="11" r="1.6"/><circle cx="15" cy="11" r="1.6"/></g></svg>
+      <img src="/icon.svg?v=amber-motion" alt="" aria-hidden="true" class="max-brand-orb" style="width:28px;height:28px;flex:none">
       <div class="titles"><strong>Max</strong><span id="liveStatus" aria-live="polite">Gemini · Record to draft</span></div>
     </div>
     <div class="top-actions">

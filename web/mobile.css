@@ -113,3 +113,17 @@ html, body { max-width: 100%; overflow-x: hidden; }
 @media (max-width: 400px) {
   .busy-badge { font-size: 0; gap: 0; padding: 5px; }   /* spinner only */
 }
+
+/* Full operator: stop is always visible at the far-right of the top header. */
+#liveStatus.gx-live-status-accessible { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.gx-header-stop-slot[data-gx-estop-slot] .gx-estop { width:auto; height:40px; padding:0 12px; gap:7px; border-radius:999px; white-space:nowrap; }
+.gx-header-stop-slot[data-gx-estop-slot] .gx-estop-label { display:inline; }
+#liveBar .gx-model-select { flex:1 1 120px; min-width:0; }
+#liveBar .icon-button, #liveBar .panel-button { flex:0 0 auto; }
+@media (max-width:760px) {
+  #liveBar { gap:6px; }
+  #liveBar .gx-model-select { max-width:none; min-height:40px; }
+  #liveBar .panel-button { min-height:40px; }
+  .gx-header-stop-slot[data-gx-estop-slot] .gx-estop { padding:0 10px; font-size:13px; }
+}
+@media (max-width:350px) { .gx-header-stop-slot[data-gx-estop-slot] .gx-estop-on .gx-estop-label { display:none; } }

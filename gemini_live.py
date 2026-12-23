@@ -1,6 +1,7 @@
 """Loopback bridge between browser PCM audio and Gemini Live."""
 import asyncio
 import base64
+import difflib
 import hashlib
 import json
 import os
@@ -29,8 +30,176 @@ port = None
 MEMORY = None  # memory.MemoryStore, set by server.py
 LOG = None     # server.log writer, set by server.py
 SAFETY = None  # safety.SafetyMonitor, set by server.py
+CODING_WORKER = None  # server.CodingWorker, set by server.py
 def voice_stop_requested(text):
     return bool(re.match(r"^\s*(?:max[\s,]+)?wait\s+lang\b", text, re.IGNORECASE))
+
+
+# -- voice turn gating -----------------------------------------------------------------------
+# Gemini Live hears every nearby voice. Only a direct address to Max (or a clear continuation
+# of an active Max-directed turn) may produce speech, tool calls or tasks. This is enforced in
+# the relay before any model audio or function dispatch, not just in the prompt.
+
+MAX_NAME = r"max"
+OTHER_ASSISTANT_NAMES = ("ambo", "claude", "opencode", "chatgpt", "siri", "alexa", "cortana",
+                         "copilot", "gemini", "google assistant", "gemma")
+OTHER_NAMES_RE = "|".join(re.escape(n) for n in sorted(OTHER_ASSISTANT_NAMES, key=len, reverse=True))
+ADDRESS_LEAD_RE = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|oi|uy|hoy|psst)[\s,]+)?(%s)\b" % OTHER_NAMES_RE, re.I)
+OTHER_TRAIL_RE = re.compile(r"[,;:]\s*(%s)\s*[?!.]?\s*$" % OTHER_NAMES_RE, re.I)
+OTHER_ONLY_RE = re.compile(r"^\s*(?:(?:hey|hi|hello)[\s,]+)?%s\s*$" % OTHER_NAMES_RE, re.I)
+ABOUT_MAX_RE = re.compile(
+    r"(?:\babout\s+max\b"
+    r"|\b(?:ask|tell|call|message|text|ping|wake|mute|ignore)\s+max\b"
+    r"|\bmax(?:'s|’s)\b"
+    r"|^\s*max\s+(?:is|was|are|were|has|had|does|did|said|says|told|thinks|likes|wants|needs|"
+    r"should|would|could|will|can't|cannot|doesn't|isn't|wasn't)\b)", re.I)
+BACKGROUND_RE = re.compile(
+    r"^\s*(?:uh+|um+|hmm+|mm+|ah+|oh+|ha?|ano)[\s.!?,]*$", re.I)
+STOP_LISTENING_RE = re.compile(
+    r"(?:\b(?:stop\s+listening|stop\s+the\s+mic|mute(?:\s+the\s+mic|\s+yourself)?|"
+    r"turn\s+off\s+the\s+mic|be\s+quiet|keep\s+quiet|stop\s+talking|shut\s+up|silence|"
+    r"end\s+the\s+(?:live\s+)?session|stop\s+the\s+session)\b"
+    r"|\b(?:huwag|wag)(?:\s+kang|\s+ka)?(?:\s+muna(?:ng)?)?\s+(?:sumagot|magsalita|mag-ingay)\b"
+    r"|\b(?:tumahimik|manahimik|tahimik)(?:\s+ka)?(?:\s+muna)?\b"
+    r"|\b(?:patayin|isara)(?:\s+mo)?\s+ang\s+(?:mic|live|session)\b"
+    r"|\bhuwag(?:\s+mo)?(?:\s+munang)?\s+pakinggan\b)", re.I)
+VOICE_CANCEL_RE = re.compile(
+    r"^\s*(?:max[\s,]+)?(?:wait(?:\s+lang)?|stop|cancel|hold\s+on|tama\s+na|tigil|hinto|enough|"
+    r"teka(?:\s+lang)?|sandali(?:\s+lang)?|hintay(?:\s+lang)?|pigil)\b",
+    re.I)
+VOICE_EMERGENCY_RE = re.compile(
+    r"\b(?:emergency\s+stop|stop\s+everything|stop\s+all(?:\s+tasks)?|full\s+stop|estop)\b", re.I)
+
+
+def normalize_utterance(text):
+    return re.sub(r"\s+", " ", str(text or "").strip().lower())
+
+
+NON_NAME_TOKENS = frozenset((
+    "max hey hi hello ok okay yes yeah no nope sure wait stop cancel please also and then now next so "
+    "actually instead hmm uh um ah oh well my dear sorry thanks thank what when where who why how can "
+    "could would will do does did is are am was were if but or for to in on at bye good morning "
+    "afternoon evening sir maam ma'am po"
+).split())
+OTHER_PERSON_LEAD_RE = re.compile(r"^\s*(?:(?:hey|hi|uy|hoy|oi)[\s,]+)?([a-z\u00e0-\u00ff][a-z\u00e0-\u00ff'.-]*)\s*[,;:]", re.I)
+OTHER_PERSON_TRAIL_RE = re.compile(r"[,;]\s*([a-z\u00e0-\u00ff][a-z\u00e0-\u00ff'.-]+)\s*[?!.]?\s*$", re.I)
+FOLLOWUP_START_RE = re.compile(
+    r"^\s*(?:also|and|then|so|now|next|wait|stop|cancel|continue|keep\s+going|go\s+ahead|"
+    r"do\s+it|do\s+that|same|again|instead|actually|one\s+more|what\s+about|how\s+about|"
+    r"please|tuloy|teka|sandali)\b", re.I)
+QUESTION_ANSWER_RE = re.compile(
+    r"^\s*(?:yes|yeah|yep|no|nope|ok(?:ay)?|sure|do\s+it|go\s+ahead|please\s+do)\b", re.I)
+
+
+def other_person_addressed(text):
+    """Speech clearly aimed at another person, e.g. 'Mami, baba kayo'."""
+    norm = normalize_utterance(text)
+    if not norm:
+        return False
+    m = OTHER_PERSON_LEAD_RE.match(norm)
+    if m and m.group(1) not in NON_NAME_TOKENS and m.group(1) not in OTHER_ASSISTANT_NAMES:
+        return True
+    m = OTHER_PERSON_TRAIL_RE.search(norm)
+    if m and m.group(1) not in NON_NAME_TOKENS and m.group(1) != "max":
+        return True
+    return False
+
+
+def direct_max_addressed(text):
+    norm = normalize_utterance(text)
+    if not norm:
+        return False
+    if re.match(r"^\s*(?:(?:hey|hi|hello|ok|okay|yo|oi|uy|hoy|psst)[\s,]+)?max\b", norm):
+        return True
+    if re.search(r"\b(?:hey|hi|hello|ok|okay|yo|oi|uy|hoy|psst)\s+max\b", norm):
+        return True
+    if re.search(r"[,;:]\s*max\s*[?!.]?\s*$", norm):
+        return True
+    return False
+
+
+def other_assistant_addressed(text):
+    norm = normalize_utterance(text)
+    if not norm:
+        return False
+    if ADDRESS_LEAD_RE.match(norm) or OTHER_TRAIL_RE.search(norm) or OTHER_ONLY_RE.match(norm):
+        return True
+    return False
+
+
+def about_max_not_to_max(text):
+    return bool(ABOUT_MAX_RE.search(normalize_utterance(text)))
+
+
+def background_chatter(text):
+    return bool(BACKGROUND_RE.match(normalize_utterance(text)))
+
+
+def classify_addressed(text, active=False, last_assistant=""):
+    """(accept, reason) for one spoken user turn. None = not decided yet.
+    Strict: active is only a short context cue. Unrelated talk right after Max speaks is skipped."""
+    norm = normalize_utterance(text)
+    if not norm:
+        return None, "empty"
+    if other_assistant_addressed(norm) or other_person_addressed(norm):
+        return False, "other_addressee"
+    if about_max_not_to_max(norm):
+        return False, "talking_about_max"
+    if direct_max_addressed(norm):
+        return True, "addressed_max"
+    if background_chatter(norm):
+        return False, "background"
+    if active:
+        if FOLLOWUP_START_RE.match(norm):
+            return True, "continues_active_turn"
+        if QUESTION_ANSWER_RE.match(norm) and normalize_utterance(last_assistant).endswith("?"):
+            return True, "answers_max_question"
+        return False, "unrelated_active_conversation"
+    return False, "not_addressed"
+
+
+def voice_cancel_requested(text):
+    norm = normalize_utterance(text)
+    return bool(voice_stop_requested(norm) or VOICE_CANCEL_RE.match(norm))
+
+
+def voice_stop_listening_requested(text):
+    return bool(STOP_LISTENING_RE.search(normalize_utterance(text)))
+
+
+def voice_emergency_stop_requested(text):
+    return bool(VOICE_EMERGENCY_RE.search(normalize_utterance(text)))
+
+
+def text_similarity(a, b):
+    a, b = normalize_utterance(a), normalize_utterance(b)
+    if not a or not b:
+        return 0.0
+    if len(a) < 4 or len(b) < 4:
+        return 1.0 if a == b else 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def looks_like_echo(text, recent_assistant, playing=False):
+    """True when mic text looks like Max's own playback (or another assistant saying it)."""
+    norm = normalize_utterance(text)
+    if not norm:
+        return False
+    if direct_max_addressed(norm) or voice_stop_listening_requested(norm) or voice_cancel_requested(norm):
+        return False
+    recent = normalize_utterance(recent_assistant)
+    if not recent:
+        return False
+    if len(norm) >= 6 and (norm in recent or recent[-240:] in norm):
+        return True
+    if text_similarity(norm, recent[-500:]) >= 0.62:
+        return True
+    if playing and len(norm.split()) >= 2:
+        words = lambda s: set(re.findall(r"[a-z0-9]+", s))
+        u, r = words(norm), words(recent[-500:])
+        if u and r and len(u & r) / max(1, len(u)) >= 0.7:
+            return True
+    return False
 
 
 def log(msg):
@@ -362,17 +531,24 @@ Screen sharing: while the user has screen sharing on, you receive the Mac's
 screen as a live video stream (about one frame per second, sent when the screen
 changes). Each frame's pixels are 1:1 with logical screen points unless the
 screen is wider than the frame, in which case scale x and y by
-(logical width / frame width) before clicking. Use the live view to follow what
-happens and to check the result of each action; call the screenshot tool only
-when you need a fresh, exact image or a cropped region. When screen sharing is
-off, use the screenshot tool to see the screen.
+(logical width / frame width) before clicking. Use the live view only to orient
+yourself and plan actions; it is unconfirmed and is not proof. Never describe,
+narrate, or announce screen changes, and never report screen content or the
+result of an action from the live view alone. Call screenshot or get_ocr to
+confirm it. When screen sharing is off, use the screenshot tool to see the screen.
 Screen text: while screen sharing is on you also receive "[Screen text]" context
 updates whenever the visible text changes. They are OCR of the whole screen in
-logical points: (center_x,center_y) (w x h) "text". Treat them as the exact
-wording on screen (more reliable than reading small text in the video). To press
-a labelled control, prefer click_text with the exact string; use click at the
-listed center coordinates when several matches exist. These updates are context,
-not requests: never reply to them by themselves."""
+logical points: (center_x,center_y) (w x h) "text". They are unconfirmed
+background context only: never reply to them, never narrate them, and never
+treat them as proof. To press a labelled control, use click_text with a string
+from a fresh get_ocr result; use click at its center coordinates when several
+matches exist.
+Real confirmation rule: report nothing (no screen content, no action result, no
+success or completion) unless a fresh tool result from screenshot, get_ocr,
+inspect_at, or computer_status in this turn proves it. Quote only what that
+result shows. A task notice saying steps ran or completed is not confirmation.
+If you did not confirm it with a real tool result, say "I could not confirm"
+and do not claim it worked."""
     instructions += TASK_PROMPT
     functions = []
     for tool in list(mcp_ghost.TOOLS) + LIVE_TOOLS:
@@ -419,8 +595,9 @@ def abort_task_input(reason):
 
 TASKS = live_tasks.LiveTaskManager(lambda tool, args, source: mcp_ghost.run_tool(tool, args, source=source),
                                    on_abort=abort_task_input)
+CODING_TOOLS = frozenset({"delegate_coding", "coding_status", "coding_cancel"})
 INLINE = frozenset({"computer_status", "list_windows", "list_apps", "screenshot", "get_ocr", "inspect_at",
-                    "list_routines", "recall", "recent_conversation", "remember", "forget", "stop_schedule"})
+                    "list_routines", "recall", "recent_conversation", "remember", "forget", "stop_schedule"}) | CODING_TOOLS
 OBSERVE = frozenset({"computer_status", "list_windows", "screenshot", "get_ocr", "inspect_at"})
 CONTROL = frozenset({"task_status", "cancel_task", "modify_task", "pause_task", "resume_task"})
 VAD_SILENCE_MS = int(os.environ.get("GHOST_LIVE_SILENCE_MS", "900"))  # pause before the user's turn ends
@@ -450,13 +627,14 @@ TASK_PROMPT = """
 Background tasks: desktop actions (click, type, open apps, routines…) run in the background so
 the conversation never waits. When you call one you immediately get {"status": "started",
 "task_id": …}; tool calls you make together form one task and run in order. Keep talking with
-the user meanwhile. "[Task …]" messages report progress and completion — mention completion
-briefly, and only report success when the notice says completed. If the user asks how it is
-going call task_status; to stop call cancel_task; to change what is still to come call
+the user meanwhile. "[Task …]" messages only mean steps ran or stopped; they are not
+confirmation of the result. Never report success from a task notice alone. If the user asks how
+it is going call task_status; to stop call cancel_task; to change what is still to come call
 modify_task instead of starting over. Observation tools (screenshot, get_ocr…) wait briefly for
-queued actions to finish first, so call them after acting to verify.
-A completed task only means its steps ran: before telling the user the job is done, look at the
-screen (screenshot / get_ocr) and say what you saw that proves it.
+queued actions to finish first. After a task ends, call get_ocr or screenshot and report only
+what that fresh result proves. If it does not clearly prove the outcome, say you could not
+confirm it. Never narrate or report anything from screen-sharing frames or "[Screen text]"
+updates alone.
 Emergency stop: if the user presses Escape or Stop, moves the mouse, starts typing, or focus leaves
 the window you were typing into, Ghost stops every task at once and blocks the mouse and keyboard.
 You get a "[Safety]" notice. Then: say in one short sentence that you stopped and why, do not
@@ -485,8 +663,28 @@ def control_tool(name, args):
     return {"error": "unknown control tool " + name}
 
 
+def coding_invoke(call):
+    """Structured OpenCode coding-worker function (not a desktop action)."""
+    if CODING_WORKER is None:
+        raise RuntimeError("Coding worker is not available.")
+    args = call.args or {}
+    if call.name == "delegate_coding":
+        res = CODING_WORKER.submit(workspace=args.get("workspace"), objective=args.get("objective"),
+                                   mode=args.get("mode") or "read-only",
+                                   session_id=args.get("session_id"), source="gemini-live")
+    elif call.name == "coding_status":
+        res = CODING_WORKER.status(args.get("task_id") or None)
+    elif call.name == "coding_cancel":
+        res = CODING_WORKER.cancel(args.get("task_id") or "all")
+    else:
+        raise RuntimeError("unknown coding tool " + call.name)
+    return [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]
+
+
 def invoke(call):
     """Run an inline (quick, read-only) tool. Observations first let queued actions land."""
+    if call.name in CODING_TOOLS:
+        return coding_invoke(call)
     note = None
     if call.name in OBSERVE and not TASKS.wait_idle(OBSERVE_BARRIER_S):
         note = "Some background actions are still running; this may not show their result yet."
@@ -678,12 +876,78 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
     spoken = {"user": [], "assistant": []}
     other_turns = asyncio.Queue()
     loop = asyncio.get_running_loop()
+    stop_event = asyncio.Event()
+    gate = {"current": None, "active_until": 0.0, "model_started": False,
+            "assistant_recent": "", "last_model_audio_at": 0.0, "ended": False}
+    ACTIVE_TURN_S = 60.0
+    ECHO_TAIL_S = 0.7
 
-    def flush(role):
+    def flush(role, save=True):
         text = "".join(spoken[role]).strip()
         spoken[role].clear()
-        if text and memory:
+        if save and text and memory:
             memory.add_turn("gemini-live", live_id, role, text)
+
+    def gate_open():
+        cur = gate["current"]
+        return bool(cur and cur.get("decision") is True)
+
+    def begin_turn(source, text="", decision=None, reason=None):
+        cur = {"source": source, "text": text, "decision": decision, "reason": reason, "chunks": [],
+               "decision_event": asyncio.Event(), "started": time.time(), "last_chunk": time.time()}
+        gate["current"] = cur
+        gate["model_started"] = False
+        if decision is not None:
+            cur["decision_event"].set()
+        return cur
+
+    async def decide_turn(cur, accept, reason):
+        if cur is not gate["current"] or cur["decision"] is not None:
+            return
+        cur["decision"], cur["reason"] = bool(accept), reason
+        cur["decision_event"].set()
+        if accept:
+            for chunk in cur["chunks"]:
+                await emit("user", text=chunk)
+        elif reason:
+            log("%s skipped voice turn (%s): %s" % (live_id, reason, cur["text"][:180]))
+
+    def finalize_decision(cur):
+        """Decide now from the text heard so far (called when model starts or after a short wait)."""
+        if cur is not gate["current"] or cur["decision"] is not None:
+            return cur["decision"] if cur is gate["current"] else None
+        active = time.time() < gate["active_until"]
+        accept, reason = classify_addressed(cur["text"], active=active, last_assistant=gate["assistant_recent"])
+        if accept is None:
+            accept, reason = False, reason or "no_speech_text"
+        cur["decision"], cur["reason"] = bool(accept), reason
+        cur["decision_event"].set()
+        if accept:
+            for chunk in cur["chunks"]:
+                asyncio.create_task(emit("user", text=chunk))
+        else:
+            log("%s skipped voice turn (%s): %s" % (live_id, reason, cur["text"][:180]))
+        return cur["decision"]
+
+    async def mark_internal_turn():
+        cur = begin_turn("internal", "", decision=True, reason="internal_notice")
+        return cur
+
+    async def end_session(reason):
+        if gate["ended"]:
+            return
+        gate["ended"] = True
+        try:
+            stopped = TASKS.cancel_owner(live_id, reason="voice session ended: " + reason)
+            if stopped:
+                log("%s ended session: cancelled %s" % (live_id, ", ".join(t["id"] for t in stopped)))
+        except Exception:
+            pass
+        try:
+            await emit("ended", reason=reason)
+        except Exception:
+            pass
+        stop_event.set()
 
     def on_turn(turn):
         if turn.get("session") != live_id:
@@ -748,7 +1012,10 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 continue
             await model_state["idle"].wait()
             if not await link.send("send_client_content", droppable=True,
-                                   turns=[types.Content(role="user", parts=[types.Part(text="[Screen text]\n" + text)])],
+                                   turns=[types.Content(role="user", parts=[types.Part(
+                                       text=("[Screen text — unconfirmed background context, not a request. "
+                                             "Do not reply, narrate, or report. Use it only to plan actions, and "
+                                             "confirm with get_ocr or screenshot before reporting anything.]\n") + text)])],
                                    turn_complete=False):
                 continue
             last_items, last_sent = items, loop.time()
@@ -772,6 +1039,9 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 if failures >= 3:
                     await set_sharing(False, error="Screen sharing stopped: %s" % str(exc)[:160])
                 await asyncio.sleep(1.0)
+                continue
+            # Sharing may have been turned off while the frame was captured: never send it.
+            if not sharing["on"]:
                 continue
             digest = hashlib.sha1(frame).digest()
             # Skip unchanged frames, but refresh at least every 20 s so the model's view stays current.
@@ -824,6 +1094,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 await set_sharing(msg["screen"], msg["fps"], msg["ocr"])
             elif msg["type"] == "text":
                 flush("assistant")
+                begin_turn("typed", msg["text"], decision=True, reason="typed_input")
                 if memory:
                     memory.add_turn("gemini-live", live_id, "user", msg["text"])
                 await link.send("send_realtime_input", text=msg["text"])
@@ -844,11 +1115,16 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
     unsubscribe_tasks = TASKS.subscribe(on_task)
     unsubscribe_safety = SAFETY.subscribe(lambda ev: loop.call_soon_threadsafe(
         task_events.put_nowait, {"type": "safety", "event": ev})) if SAFETY else (lambda: None)
+    unsubscribe_coding = CODING_WORKER.subscribe(lambda ev: loop.call_soon_threadsafe(
+        task_events.put_nowait, ev)) if CODING_WORKER else (lambda: None)
 
-    async def handle_calls(calls):
+    async def handle_calls(calls, turn=None):
         """Answer a tool_call batch quickly: desktop actions become one background task, quick
         read-only tools run inline (concurrently), task-control tools answer instantly. Calls that
         can't run as sent (unknown function, missing arguments) are answered with an error at once."""
+        if turn is not None and (turn is not gate["current"] or turn.get("decision") is not True):
+            log("%s dropped function call(s) from a skipped turn" % live_id)
+            return
         gen = link.generation
         answers = {}
         schemas, all_calls, calls = tool_schemas(), calls, []
@@ -923,6 +1199,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
             return
         # The calls belong to a session that is gone; their ids mean nothing to the new one.
         log("%s dropped function response(s) from before the reconnect: %s" % (live_id, names))
+        await mark_internal_turn()
         await link.send("send_client_content", turn_complete=True, turns=[types.Content(role="user", parts=[types.Part(
             text="[Connection restored] The connection was interrupted, so the results of these function calls "
                  "were lost: %s. Background tasks of this conversation kept their place (use task_status). Call the functions "
@@ -954,6 +1231,22 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                     pending_notes.append("[Safety] The user pressed Resume Max. Nothing restarted by itself; "
                                          "earlier tasks stay cancelled. Wait for the user's next instruction.")
                 ev = None
+            if ev and str(ev.get("type", "")).startswith("coding_"):
+                t = ev.get("task") or {}
+                await emit("coding", event=ev["type"], task=t)
+                tid = t.get("task_id") or t.get("id") or "?"
+                if ev["type"] == "coding_progress":
+                    item = ev.get("item") or {}
+                    line = item.get("text") or item.get("summary") or item.get("name") or ev.get("text") or ""
+                    if line:
+                        pending_notes.append("[Coding %s] %s" % (tid, str(line)[:300]))
+                elif ev["type"] in ("coding_completed", "coding_failed", "coding_cancelled"):
+                    result = ev.get("result") or t.get("result") or ""
+                    err = ev.get("error") or t.get("error") or ""
+                    finals.append("[Coding task %s %s] session=%s result=%s error=%s" % (
+                        tid, ev["type"].split("_", 1)[1], t.get("session_id") or "?",
+                        str(result)[:1200], str(err)[:400]))
+                ev = None
             if ev:
                 t = ev["task"]
                 await emit("task", event=ev["type"], task=t,
@@ -976,9 +1269,13 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 if finals:
                     text = "\n".join(finals + pending_notes)
                     finals, pending_notes, last_note = [], [], loop.time()
+                    await mark_internal_turn()
                     await link.send("send_client_content",
                                     turns=[types.Content(role="user", parts=[types.Part(
-                                        text=text + "\nBriefly tell the user the outcome.")])], turn_complete=True)
+                                        text=text + "\nDo not announce success from this notice. First call get_ocr or "
+                                               "screenshot to confirm the final screen state. Report only what that "
+                                               "fresh tool result proves; if it does not prove the outcome, say you "
+                                               "could not confirm.")])], turn_complete=True)
                     model_state["awaiting"] = True
                     update_idle()
                 elif pending_notes and loop.time() - last_note >= PROGRESS_EVERY_S:
@@ -988,7 +1285,90 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                                     turns=[types.Content(role="user", parts=[types.Part(text=text)])], turn_complete=False)
 
     quiet_turn = {"active": False}
+    gate_timers = set()
+
+    def schedule_finalize(cur):
+        async def wait_and_finalize():
+            await asyncio.sleep(0.45)
+            if cur is gate["current"] and cur["decision"] is None:
+                finalize_decision(cur)
+        task = asyncio.create_task(wait_and_finalize())
+        gate_timers.add(task)
+        task.add_done_callback(gate_timers.discard)
+
+    async def handle_voice_transcript(chunk):
+        cur = gate["current"]
+        if cur is None or cur["source"] != "mic" or (cur["decision"] is not None and gate["model_started"]):
+            cur = begin_turn("mic", "")
+        cur["text"] += chunk
+        cur["chunks"].append(chunk)
+        cur["last_chunk"] = time.time()
+        full = cur["text"]
+        norm_full = normalize_utterance(full)
+        other = other_assistant_addressed(norm_full) and not direct_max_addressed(norm_full)
+        if other:
+            await decide_turn(cur, False, "other_assistant")
+            return
+        if voice_stop_listening_requested(norm_full):
+            if direct_max_addressed(norm_full) or cur["decision"] is True or model_state["speaking"] or TASKS.taking_control():
+                cur["decision"], cur["reason"] = True, "stop_listening"
+                cur["decision_event"].set()
+                log("%s stop listening requested" % live_id)
+                await end_session("stop listening requested")
+                return
+        if voice_emergency_stop_requested(norm_full):
+            cur["decision"], cur["reason"] = True, "emergency_stop"
+            cur["decision_event"].set()
+            if SAFETY:
+                await asyncio.to_thread(SAFETY.stop, reason="voice", detail="emergency stop", source="voice")
+            return
+        if voice_cancel_requested(norm_full) and (direct_max_addressed(norm_full) or cur["decision"] is True or TASKS.taking_control()):
+            if TASKS.taking_control():
+                hit = TASKS.cancel("all", reason="cancelled by voice")
+                log("%s voice cancel: %s" % (live_id, ", ".join("%s %s" % (h["id"], h["status"]) for h in hit)))
+                if direct_max_addressed(norm_full) or cur["decision"] is True:
+                    await decide_turn(cur, True, "voice_cancel")
+                else:
+                    await decide_turn(cur, False, "voice_cancel_silent")
+                return
+        if cur["decision"] is True:
+            user_heard["at"] = loop.time()
+            await emit("user", text=chunk)
+            return
+        if cur["decision"] is False:
+            return
+        playing = model_state["speaking"] or (loop.time() - gate["last_model_audio_at"] < ECHO_TAIL_S)
+        if looks_like_echo(full, gate["assistant_recent"], playing=playing):
+            await decide_turn(cur, False, "echo")
+            return
+        active = time.time() < gate["active_until"]
+        accept, reason = classify_addressed(full, active=active, last_assistant=gate["assistant_recent"])
+        if accept is True:
+            user_heard["at"] = loop.time()
+            await decide_turn(cur, True, reason)
+        elif accept is False and reason in ("other_assistant", "talking_about_max", "background"):
+            await decide_turn(cur, False, reason)
+        else:
+            schedule_finalize(cur)
+
+    async def dispatch_calls(calls, cur):
+        if cur is None:
+            log("%s dropped %d function call(s) with no addressed user turn" % (live_id, len(calls)))
+            return
+        if cur["decision"] is None:
+            try:
+                await asyncio.wait_for(cur["decision_event"].wait(), 1.0)
+            except asyncio.TimeoutError:
+                finalize_decision(cur)
+        if cur["decision"] is not True or gate["current"] is not cur:
+            log("%s dropped %d function call(s) from skipped turn (%s)" % (
+                live_id, len(calls), cur.get("reason") or "not_addressed"))
+            return
+        await handle_calls(calls, cur)
+
     async def on_event(event):
+        if gate["ended"]:
+            return
         if event.tool_call_cancellation:
             ids = event.tool_call_cancellation.ids or []
             cancelled.update(ids)
@@ -998,54 +1378,73 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 except live_tasks.TaskError:
                     pass
         if event.tool_call:
-            h = asyncio.create_task(handle_calls(event.tool_call.function_calls or []))
+            cur = gate["current"]
+            h = asyncio.create_task(dispatch_calls(event.tool_call.function_calls or [], cur))
             handlers.add(h)
             h.add_done_callback(handler_done)
         c = event.server_content
         if not c:
             return
-        if c.interrupted:
-            model_state["speaking"] = model_state["awaiting"] = False
-            update_idle()
-            await emit("interrupt")
-        if c.model_turn or c.output_transcription:
-            model_state["speaking"] = True
-            update_idle()
         if c.input_transcription and c.input_transcription.text:
             user_heard["at"] = loop.time()
-            heard = c.input_transcription.text
-            recent = "".join(spoken["user"]) + heard
-            if SAFETY and TASKS.taking_control() and (voice_stop_requested(heard) or voice_stop_requested(recent)):
-                await asyncio.to_thread(SAFETY.stop, reason="voice", detail="wait lang", source="voice")
-        for role, part in (("user", c.input_transcription), ("assistant", c.output_transcription)):
-            if part and part.text:
-                if role == "assistant" and spoken["user"]:
+            await handle_voice_transcript(c.input_transcription.text)
+            if gate["ended"]:
+                return
+        cur = gate["current"]
+        if c.model_turn or c.output_transcription:
+            gate["model_started"] = True
+            if cur is not None and cur["decision"] is None:
+                finalize_decision(cur)
+            model_state["speaking"] = True
+            update_idle()
+        if c.interrupted:
+            was_open = gate_open()
+            model_state["speaking"] = model_state["awaiting"] = False
+            update_idle()
+            if was_open:
+                await emit("interrupt")
+        if c.output_transcription and c.output_transcription.text:
+            gate["assistant_recent"] = (gate["assistant_recent"] + c.output_transcription.text)[-1000:]
+            if gate_open():
+                if spoken["user"]:
                     flush("user")
-                spoken[role].append(part.text)
-                await emit(role, text=part.text)
-        for part in (c.model_turn.parts or []) if c.model_turn else []:
-            blob = part.inline_data
-            if blob and (blob.mime_type or "").startswith("audio/pcm"):
-                if TASKS and TASKS.taking_control() and not quiet_turn["active"]:
-                    quiet_turn["active"] = True
-                    await emit("quiet")
-                rate = pcm_rate(blob.mime_type)
-                if rate != out_rate["rate"]:
-                    log("%s model audio is %d Hz (expected %d)" % (live_id, rate, out_rate["rate"]))
-                    out_rate["rate"] = rate
-                    await emit("audio", rate=rate)
-                pcm = out_pcm.feed(blob.data)
-                if pcm and not quiet_turn["active"]:
-                    await ws.send(pcm)
+                spoken["assistant"].append(c.output_transcription.text)
+                await emit("assistant", text=c.output_transcription.text)
+        if c.model_turn:
+            open_turn = gate_open()
+            for part in (c.model_turn.parts or []):
+                blob = part.inline_data
+                if blob and (blob.mime_type or "").startswith("audio/pcm"):
+                    gate["last_model_audio_at"] = loop.time()
+                    if not open_turn:
+                        continue
+                    if TASKS and TASKS.taking_control() and not quiet_turn["active"]:
+                        quiet_turn["active"] = True
+                        await emit("quiet")
+                    rate = pcm_rate(blob.mime_type)
+                    if rate != out_rate["rate"]:
+                        log("%s model audio is %d Hz (expected %d)" % (live_id, rate, out_rate["rate"]))
+                        out_rate["rate"] = rate
+                        await emit("audio", rate=rate)
+                    pcm = out_pcm.feed(blob.data)
+                    if pcm and not quiet_turn["active"]:
+                        await ws.send(pcm)
         if c.turn_complete or c.interrupted:
             quiet_turn["active"] = False
-            flush("user")
-            flush("assistant")
+            was_open = gate_open()
+            cur = gate["current"]
+            source = cur.get("source") if cur else None
+            if was_open and source in ("mic", "typed"):
+                gate["active_until"] = loop.time() + ACTIVE_TURN_S
+            flush("user", save=was_open)
+            flush("assistant", save=was_open)
+            gate["current"] = None
+            gate["model_started"] = False
         if c.turn_complete:
             model_state["speaking"] = model_state["awaiting"] = False
             update_idle()
             sharing["changed"].set()
-        if c.turn_complete and c.interaction_status != "IN_PROGRESS":
+        if c.turn_complete and c.interaction_status != "IN_PROGRESS" and was_open:
             await emit("done")
 
     async def recover(info):
@@ -1102,25 +1501,35 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                out_rate=OUT_RATE, resumed=bool(resumed))
     tasks = [asyncio.create_task(fn()) for fn in (inputs, outputs, report_tasks, screen_share, screen_text,
                                                   follow_conversations)]
+    stop_task = asyncio.create_task(stop_event.wait())
     try:
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            task.result()
+        done, _ = await asyncio.wait(tasks + [stop_task], return_when=asyncio.FIRST_COMPLETED)
+        if stop_task not in done:
+            for task in done:
+                task.result()
     finally:
         unsubscribe()
         unsubscribe_tasks()
         unsubscribe_safety()
+        unsubscribe_coding()
+        for t in list(gate_timers):
+            t.cancel()
         # The control session is gone: nothing it started may keep driving the desktop.
         stopped = TASKS.cancel_owner(live_id, reason="voice session disconnected")
         if stopped:
             log("%s disconnected: cancelled %s" % (live_id, ", ".join(t["id"] for t in stopped)))
         for h in list(handlers):
             h.cancel()
-        flush("user")
-        flush("assistant")
+        if gate_open():
+            flush("user")
+            flush("assistant")
+        else:
+            flush("user", save=False)
+            flush("assistant", save=False)
+        stop_task.cancel()
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, stop_task, return_exceptions=True)
 
 
 def session_context():
@@ -1129,6 +1538,13 @@ def session_context():
     running = TASKS.recent_summary()
     if running:
         text += "\n\nBackground tasks (from this or an earlier connection):\n" + running
+    if CODING_WORKER is not None:
+        try:
+            coding = CODING_WORKER.recent_summary()
+        except Exception:
+            coding = ""
+        if coding:
+            text += "\n\nCoding worker tasks:\n" + coding
     return text
 
 

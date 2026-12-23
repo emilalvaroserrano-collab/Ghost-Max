@@ -172,6 +172,17 @@ class GhostdControlTest(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertNotIn("chars", r)
 
+    def test_click_refused_when_wrong_app_is_expected(self):
+        r = self.call({"cmd": "click", "at": [5, 5], "expect_app": "NoSuchApp-7f3a"})
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("focus_mismatch"))
+        self.assertNotIn("x", r)
+
+    def test_clicktext_refused_when_wrong_app_is_expected(self):
+        r = self.call({"cmd": "clicktext", "text": "anything", "expect_app": "NoSuchApp-7f3a"})
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("focus_mismatch"))
+
     def test_busy_marks_automation_active(self):
         self.call({"cmd": "busy", "seconds": 2})
         self.assertTrue(self.call({"cmd": "safety"})["safety"]["automation_active"])
@@ -288,7 +299,7 @@ class TaskManagerTest(unittest.TestCase):
     def test_cancel_aborts_the_running_step(self):
         ex, tm = self.make(step_s=5)
         t = tm.submit("type", [{"tool": "type_text", "args": {"text": "x" * 500}}, {"tool": "press_key"}])
-        self.assertTrue(wait_until(lambda: tm.status(t["id"])[0]["status"] == "running"))
+        self.assertTrue(wait_until(lambda: tm.status(t["id"])[0]["status"] == "running" and ex.calls))
         t0 = time.time()
         tm.cancel(t["id"], reason="cancelled by user")
         self.assertTrue(wait_until(lambda: tm.status(t["id"])[0]["status"] == "cancelled", 1.0))
@@ -312,7 +323,7 @@ class TaskManagerTest(unittest.TestCase):
         mine = tm.submit("mine", [{"tool": "click"}], owner="live-1")
         other = tm.submit("other", [{"tool": "click"}], owner="live-2")
         tm.cancel_owner("live-1", reason="voice session disconnected")
-        self.assertEqual(tm.status(mine["id"])[0]["status"], "cancelled")
+        self.assertTrue(wait_until(lambda: tm.status(mine["id"])[0]["status"] == "cancelled", 1.0))
         self.assertEqual(tm.status(mine["id"])[0]["reason"], "voice session disconnected")
         tm.resume(other["id"])
         self.assertTrue(wait_until(lambda: tm.status(other["id"])[0]["status"] == "completed"))
