@@ -7,7 +7,7 @@ class AppConnectorError(Exception): pass
 ID=re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 GOOGLE_DOC="https://developers.google.com/workspace/guides/configure-mcp-servers"
 CATALOG={
- "github":("GitHub","https://api.githubcopilot.com/mcp/","oauth","https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server"),
+ "github":("GitHub","https://api.githubcopilot.com/mcp/","local-oauth","https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server"),
  "notion":("Notion","https://mcp.notion.com/mcp","oauth","https://developers.notion.com/guides/mcp/get-started-with-mcp"),
  "linear":("Linear","https://mcp.linear.app/mcp","oauth","https://linear.app/docs/mcp"),
  "atlassian":("Jira / Confluence","https://mcp.atlassian.com/v2/mcp","oauth","https://github.com/mcp/com.atlassian/atlassian-mcp-server"),
@@ -118,6 +118,17 @@ class AppConnectors:
            for name in sorted(set(servers)|set(states)) if name.startswith("max-")]
   existing=[{"name":name,"status":state} for name,state in sorted(states.items()) if not name.startswith("max-")]
   return {"ok":True,"catalog":catalog,"existing":existing,"managed":managed,"imports":self._imports()}
+ def _github_config(self):
+  binary="/opt/homebrew/bin/github-mcp-server"
+  if not os.access(binary,os.X_OK):raise AppConnectorError("Install the official GitHub MCP server on this Mac first.")
+  return {"type":"local","command":[binary,"stdio","--read-only","--oauth-scopes","repo,read:user"],"protocol":"legacy","timeout":{"startup":180000}}
+ def _github_connect(self,servers,cfg):
+  old=servers.get("max-github")
+  if old and old.get("type")!="local" and old.get("url")!=CATALOG["github"][1]:raise AppConnectorError("Review the existing GitHub configuration before replacing it.")
+  conf=self._github_config();servers["max-github"]=conf;self._save(cfg)
+  try:self._call("PUT","/api/experimental/mcp/max-github",{"config":conf})
+  except AppConnectorError:pass
+  return {"ok":True,"server":"max-github","status":self._server_status().get("max-github","pending")}
  def add(self,body):
   with self.lock:
    custom=body.get("custom") is True;ident=self._slug(body.get("id",""))
@@ -127,6 +138,8 @@ class AppConnectors:
     if ident not in CATALOG:raise AppConnectorError("Unknown connector.")
     _,url,mode,_=CATALOG[ident]
    server="max-"+ident
+   if not custom and ident=="github":
+    cfg=self._read_config();return self._github_connect(self._servers(cfg),cfg)
    if len(server)>68:raise AppConnectorError("Connector name too long.")
    conf={"type":"remote","url":url}
    if mode=="public":conf["oauth"]=False
@@ -155,6 +168,8 @@ class AppConnectors:
   with self.lock:
    cfg=self._read_config();servers=self._servers(cfg);conf=servers.get(server)
    if not conf:raise AppConnectorError("Connector is not configured.")
+   if server=="max-github" and action in ("authorize","reconnect"):
+    return self._github_connect(servers,cfg)
    if action=="disconnect":
     self._call("POST","/api/experimental/mcp/"+server+"/disconnect")
     conf["disabled"]=True;self._save(cfg)

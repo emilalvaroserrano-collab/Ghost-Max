@@ -363,6 +363,11 @@ class ActionCenter:
             rec["allowed"] = True
             return rec
 
+        import control_hold
+        if control_hold.held():
+            rec.update(status="blocked", allowed=False, decision="user-control", error=control_hold.block_message())
+            self._store(rec)
+            return rec
         with self.lock:
             mode = self.mode
         if mode == "paused":
