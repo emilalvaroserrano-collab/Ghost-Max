@@ -14,6 +14,7 @@ struct MaxWebView: NSViewRepresentable {
     var projectID: String
     var route: String = ""
     var threadID: String = ""
+    var backRequest: Int = 0
     var onOpenProject: (String)->Void
     func makeCoordinator() -> Coordinator { Coordinator(onOpenProject: onOpenProject) }
     func makeNSView(context: Context) -> WKWebView {
@@ -21,12 +22,20 @@ struct MaxWebView: NSViewRepresentable {
         configuration.websiteDataStore = .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(context.coordinator,name:"maxOpenProject")
+        // Remove the decorative outer frame only inside the native desktop window.
+        let nativeLayout = """
+        (() => { const style = document.createElement("style");
+          style.textContent = `@media (hover:hover) { #app{padding:0!important;gap:0!important} #sidebar{border-radius:0!important;border-top:0!important;border-bottom:0!important;border-left:0!important} #app .main{border-radius:0!important;border-top:0!important;border-right:0!important;border-bottom:0!important;box-shadow:none!important} }`;
+          document.head.appendChild(style); })();
+        """
+        configuration.userContentController.addUserScript(WKUserScript(source:nativeLayout,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
         let view=WKWebView(frame:.zero,configuration:configuration)
         view.navigationDelegate=context.coordinator
         view.uiDelegate=context.coordinator
         view.allowsBackForwardNavigationGestures=true
         var link=URLComponents(url:maxURL,resolvingAgainstBaseURL:false)!
         link.queryItems=[URLQueryItem(name:"project",value:projectID),URLQueryItem(name:"view",value:route),URLQueryItem(name:"thread",value:threadID)]
+        context.coordinator.lastBackRequest=backRequest
         context.coordinator.lastURL=link.url
         view.load(URLRequest(url:link.url!))
         return view
@@ -34,10 +43,30 @@ struct MaxWebView: NSViewRepresentable {
     func updateNSView(_ view:WKWebView,context:Context) {
         var link=URLComponents(url:maxURL,resolvingAgainstBaseURL:false)!
         link.queryItems=[URLQueryItem(name:"project",value:projectID),URLQueryItem(name:"view",value:route),URLQueryItem(name:"thread",value:threadID)]
-        if let url=link.url, url != context.coordinator.lastURL {context.coordinator.lastURL=url;view.load(URLRequest(url:url))}
+        if let url=link.url, url != context.coordinator.lastURL {
+            context.coordinator.lastURL=url
+            context.coordinator.lastBackRequest=backRequest
+            view.load(URLRequest(url:url))
+        } else if context.coordinator.lastBackRequest != backRequest {
+            context.coordinator.lastBackRequest=backRequest
+            // Do not navigate away from an active modal; close the topmost one first.
+            view.evaluateJavaScript("""
+            (() => {
+              const dialogs = Array.from(document.querySelectorAll('dialog[open]'));
+              const dialog = dialogs[dialogs.length - 1];
+              if (dialog) { if (typeof dialog.requestClose === 'function') dialog.requestClose(); else dialog.close(); return true; }
+              const settings = document.querySelector('#desktopSettings[aria-expanded="true"]');
+              if (settings) { settings.click(); return true; }
+              return false;
+            })();
+            """) { handled,_ in
+                if (handled as? Bool) != true, view.canGoBack { view.goBack() }
+            }
+        }
     }
     final class Coordinator:NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var lastURL:URL?
+        var lastBackRequest=0
         let onOpenProject:(String)->Void
         init(onOpenProject:@escaping (String)->Void){self.onOpenProject=onOpenProject}
         func userContentController(_ userContentController: WKUserContentController,didReceive message:WKScriptMessage){
@@ -219,26 +248,30 @@ struct ContentView:View {
     var projectID:String = "ghost-max"
     @Environment(\.openWindow) private var openWindow
     @StateObject private var m=MaxSettings()
-    @State private var permissions=false
-    @State private var browser=false
+    private enum Pane: Equatable { case workspace, browser, permissions }
+    @State private var pane:Pane = .workspace
+    @State private var backStack:[Pane]=[]
+    @State private var workspaceBack=0
     @State private var route=""
     @State private var threadID=""
     var body:some View {
         VStack(spacing:0){
             HStack(spacing:12){
+                Button(action:goBack){Image(systemName:"chevron.left").frame(width:16,height:16)}
+                    .buttonStyle(.bordered).help("Back").accessibilityLabel("Back")
                 Text("MAX").font(.system(size:13,weight:.bold,design:.rounded)).foregroundStyle(Color(red:1,green:0.62,blue:0.35))
-                Spacer();Button("Workspace"){permissions=false;browser=false}.buttonStyle(.bordered)
-                Button("Browser"){browser=true;permissions=false}.buttonStyle(.bordered)
-                Button("Permissions"){browser=false;permissions=true;m.refresh()}.buttonStyle(.borderedProminent).tint(Color(red:0.70,green:0.38,blue:0.25))
+                Spacer();Button("Workspace"){show(.workspace)}.buttonStyle(.bordered)
+                Button("Browser"){show(.browser)}.buttonStyle(.bordered)
+                Button("Permissions"){show(.permissions)}.buttonStyle(.borderedProminent).tint(Color(red:0.70,green:0.38,blue:0.25))
             }.padding(10).background(Color(red:0.10,green:0.07,blue:0.06))
             ZStack {
-                MaxWebView(projectID:projectID,route:route,threadID:threadID,onOpenProject:{id in openWindow(value:id)})
-                    .opacity(permissions || browser ? 0:1).allowsHitTesting(!permissions && !browser)
-                if permissions{PermissionPane(m:m)}
-                if browser{MaxBrowserPane()}
-            }
-        }.frame(minWidth:710,minHeight:560).preferredColorScheme(.dark)
-         .onAppear{m.refresh();if !UserDefaults.standard.bool(forKey:"max.onboarded"){permissions=true;UserDefaults.standard.set(true,forKey:"max.onboarded")};applyDeepLink()}
+                MaxWebView(projectID:projectID,route:route,threadID:threadID,backRequest:workspaceBack,onOpenProject:{id in openWindow(value:id)})
+                    .opacity(pane == .workspace ? 1:0).allowsHitTesting(pane == .workspace).accessibilityHidden(pane != .workspace)
+                if pane == .permissions {PermissionPane(m:m)}
+                if pane == .browser {MaxBrowserPane()}
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.frame(minWidth:710,maxWidth:.infinity,minHeight:560,maxHeight:.infinity).preferredColorScheme(.dark)
+         .onAppear{m.refresh();if !UserDefaults.standard.bool(forKey:"max.onboarded"){show(.permissions);UserDefaults.standard.set(true,forKey:"max.onboarded")};applyDeepLink()}
          .onReceive(NotificationCenter.default.publisher(for:MaxDeepLinkRouter.notice)){_ in applyDeepLink()}
          .onOpenURL{url in
             guard url.scheme=="maxos",let host=url.host,["project","threads","thread","settings","skills","connectors","new-thread","remote"].contains(host) else{return}
@@ -251,11 +284,23 @@ struct ContentView:View {
             if pid != projectID {openWindow(value:pid)}
             NotificationCenter.default.post(name:MaxDeepLinkRouter.notice,object:nil)
          }
-         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in if permissions{m.refresh()}}
+         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in if pane == .permissions{m.refresh()}}
+    }
+    private func show(_ target:Pane) {
+        guard pane != target else {return}
+        backStack.append(pane)
+        pane=target
+        if target == .permissions {m.refresh()}
+    }
+    private func goBack() {
+        if let previous=backStack.popLast() {pane=previous; if previous == .permissions {m.refresh()}; return}
+        if pane != .workspace {pane = .workspace; return}
+        if !route.isEmpty || !threadID.isEmpty {route="";threadID="";return}
+        workspaceBack += 1
     }
     private func applyDeepLink(){
         if let value=MaxDeepLinkRouter.shared.pending.removeValue(forKey:projectID){
-            permissions=false;browser=false;route=value.0;threadID=value.1
+            show(.workspace);route=value.0;threadID=value.1
         }
     }
 }
