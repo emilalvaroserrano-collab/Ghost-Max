@@ -1970,6 +1970,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(403,"Open Max on the Mac to manage connectors.")
                 try:return self.send_json(200,APP_CONNECTORS.status())
                 except AppConnectorError as e:raise ApiError(400,str(e))
+            if path == "/api/max-skills":
+                try:return self.send_json(200,SKILL_IMPORTS.public_skills())
+                except SkillImportError as e:raise ApiError(503,str(e))
             if path == "/api/skills-import":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to import local skills.")
@@ -2210,6 +2213,31 @@ class Handler(BaseHTTPRequestHandler):
                     if path=="/api/app-connectors/action":return self.send_json(200,APP_CONNECTORS.existing_action(body.get("server"),body.get("action")))
                     raise ApiError(404,"Unknown connector action")
                 except AppConnectorError as e:raise ApiError(400,str(e))
+            if path in ("/api/max-skills/create","/api/max-skills/reload"):
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin") != "http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):
+                    raise ApiError(403,"Open Max directly to create skills.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
+                body=self.read_json()
+                if not isinstance(body,dict) or body.get("confirmed") is not True:raise ApiError(400,"Confirm this skill action.")
+                def skill_reload_idle():
+                    with CODING.lock:
+                        coding=any(t["status"] in ("queued","running") for t in CODING.tasks.values())
+                    return not (coding or OPERATOR.busy() or HUB.busy_sessions() or gemini_live.TASKS.busy() or desktop_lock.LOCK.busy() or SAFETY.status().get("automation_active"))
+                try:
+                    if path.endswith("/reload"):
+                        if not skill_reload_idle():raise ApiError(409,"Wait for current OpenCode tasks to finish before reloading skills.")
+                        oc_request("POST",oc_location("/api/location/reload"),timeout=35)
+                        return self.send_json(200,SKILL_IMPORTS.public_skills())
+                    result=SKILL_IMPORTS.create_skill(body)
+                    if not result.get("visible") and skill_reload_idle():
+                        try:
+                            oc_request("POST",oc_location("/api/location/reload"),timeout=35)
+                            result["visible"]=result["name"] in SKILL_IMPORTS._catalog()
+                        except Exception:
+                            pass # A successfully saved skill remains valid; report pending discovery.
+                    return self.send_json(200,result)
+                except SkillImportError as e:raise ApiError(400,str(e))
             if path.startswith("/api/skills-import/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to import local skills.")
