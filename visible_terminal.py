@@ -5,6 +5,7 @@ fabricates activity. Background tasks don't take the foreground from Ghost Max.
 import os
 import re
 import shlex
+import signal
 import subprocess
 import tempfile
 import threading
@@ -81,3 +82,19 @@ def show_session(workspace, session_id, *, front=True, binary=None, root=None, m
             return {"ok":True,"state":"opened","foreground":front}
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         return {"ok":False,"state":"unavailable","error":str(exc)[:200]}
+
+def close_session(session_id,binary=None):
+    """End only the viewer for the cancelled job; never close unrelated terminal sessions."""
+    if not isinstance(session_id,str) or not _SESSION.fullmatch(session_id):return False
+    binary=str(binary or Path.home()/".opencode/bin/opencode")
+    try:
+        listing=subprocess.run(["/bin/ps","-axo","pid=,tty=,command="],capture_output=True,text=True,timeout=3).stdout
+        pattern=re.compile(r"\bmini\s+--session\s+"+re.escape(session_id)+r"(?:\s|$)")
+        closed=False
+        for line in listing.splitlines():
+            parts=line.split(None,2)
+            if len(parts)==3 and parts[1].startswith("ttys") and binary in parts[2] and pattern.search(parts[2]):
+                try:os.kill(int(parts[0]),signal.SIGTERM);closed=True
+                except (ProcessLookupError,PermissionError):pass
+        return closed
+    except (OSError,subprocess.SubprocessError,ValueError):return False

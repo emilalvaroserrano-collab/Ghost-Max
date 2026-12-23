@@ -1328,6 +1328,15 @@ class CodingWorker:
             if failure:
                 self._finish(task, "failed", error=failure)
                 return
+        if kind == "session.retry.scheduled":
+            retry=data.get("retry") if isinstance(data.get("retry"),dict) else {}
+            err=data.get("error") or data.get("reason") or retry.get("error")
+            reason=operator_model_failure(task.get("model"),err)
+            if reason:
+                self._add_progress(task,{"type":"provider_retry","text":reason})
+                if re.search(r"free usage limit|insufficient_quota|credit balance|out of credits|invalid api key|authentication failed",str(err),re.I):
+                    self._finish(task,"failed",error=reason)
+                    return
         text = data.get("text") or data.get("name") or data.get("tool") or data.get("summary") or ""
         if kind.startswith("session.tool.input."):text=data.get("name") or data.get("tool") or "Preparing tool input"
         if isinstance(text, dict):
@@ -1601,7 +1610,10 @@ class OperatorWorker(CodingWorker):
             if control_hold.foreground_active():
                 try:mcp_ghost.abort_input("operator cancelled")
                 except Exception:pass
-        for t in hit: self._finish(t,"cancelled",error="cancelled by user")
+        for t in hit:
+            self._finish(t,"cancelled",error="cancelled by user")
+            if self._visible_viewer and t.get("session_id"):
+                visible_terminal.close_session(t["session_id"])
         return {"ok":True,"cancelled":[self._public(t) for t in hit]}
 
 
@@ -1839,6 +1851,7 @@ def _stop_workers(event):
 SAFETY.add_stop_handler(_stop_workers)
 SAFETY.add_busy_check(OPERATOR.busy)
 import control_hold
+SAFETY.set_manual_takeover_handler(lambda ev: control_hold.set_held(True, automatic=True))
 SAFETY.add_takeover_check(control_hold.foreground_active)
 SAFETY.add_busy_check(gemini_live.TASKS.busy)
 SAFETY.add_busy_check(lambda:any(t["status"] in ("queued","running") for t in CODING.status().get("tasks",[])))
@@ -2218,7 +2231,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_live_models()
             if path == "/api/take-control":
                 import control_hold
-                return self.send_json(200,{"ok":True,"held":control_hold.held(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
+                return self.send_json(200,{"ok":True,"held":control_hold.held(),"automatic":control_hold.automatic(),"waiting":control_hold.waiting(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
             if path == "/api/safety":
                 st = SAFETY.status()
                 busy = st["automation_active"] or gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()
@@ -2538,9 +2551,10 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:pass
                 elif action=="give":
                     if SAFETY.stopped():raise ApiError(409,"Emergency Stop is active. Resume Max in the header first. Cancelled tasks will not restart.")
+                    if not SAFETY.give_back_control():raise ApiError(409,"Mouse and keyboard remain held. Max could not re-arm the desktop daemon.")
                     control_hold.set_held(False)
                 else:raise ApiError(400,"Unknown control action")
-                return self.send_json(200,{"ok":True,"held":control_hold.held(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
+                return self.send_json(200,{"ok":True,"held":control_hold.held(),"automatic":control_hold.automatic(),"waiting":control_hold.waiting(),"operator_active":OPERATOR.busy() or desktop_lock.LOCK.busy(),"stopped":SAFETY.stopped()})
             if path == "/api/safety/stop":
                 # Always allowed (local and remote): stopping is never gated.
                 body = self.read_json()

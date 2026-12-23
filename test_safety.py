@@ -397,6 +397,33 @@ class SafetyMonitorTest(unittest.TestCase):
         self.assertIn("Escape", self.mon.blocked_error())
         self.assertEqual(self.notes[-1]["type"], "stopped")
 
+    def test_mouse_takeover_preserves_jobs_until_explicit_give(self):
+        held=[]
+        self.mon.set_manual_takeover_handler(lambda ev:held.append(ev["reason"]))
+        self.d.state.update(stopped=True, reason="user_mouse", stop_seq=1)
+        self.mon.poll_once()
+        self.assertEqual(held,["user_mouse"])
+        self.assertEqual(self.fired,[])
+        self.assertTrue(self.mon.takeover_latched)
+        self.assertFalse(self.mon.stopped())
+        self.assertTrue(self.d.state["stopped"])
+        self.assertEqual(self.notes[-1]["type"],"control_taken")
+        self.assertTrue(self.mon.give_back_control())
+        self.assertFalse(self.d.state["stopped"])
+        self.assertFalse(self.mon.takeover_latched)
+        self.assertEqual(self.notes[-1]["type"],"control_returned")
+        self.assertFalse(self.fired)
+
+    def test_emergency_stop_overrides_manual_handoff(self):
+        self.mon.set_manual_takeover_handler(lambda ev:None)
+        self.d.state.update(stopped=True,reason="user_keyboard",stop_seq=1)
+        self.mon.poll_once()
+        self.mon.stop(reason="ui")
+        self.assertTrue(self.mon.stopped())
+        self.assertEqual(len(self.fired),1)
+        self.assertFalse(self.mon.give_back_control())
+        self.assertTrue(self.d.state["stopped"])
+
     def test_ui_stop_holds_even_when_ghostd_is_down(self):
         self.d.up = False
         self.mon.stop(reason="ui")

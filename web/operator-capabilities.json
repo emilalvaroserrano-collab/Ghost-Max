@@ -1,0 +1,125 @@
+{
+  "benchmark": "Isolated synthetic computer-use tool loop, not full Mac benchmark",
+  "results": [
+    {
+      "providerID": "maxos",
+      "modelID": "max-computer-use-1",
+      "variant": "high",
+      "status": "passed",
+      "elapsed": 7.9,
+      "tool_calls": 5,
+      "tested_at": "2026-12-23T12:06:32.711433+00:00",
+      "reason": "Five verified actions on synthetic screen; full desktop mission not evaluated."
+    },
+    {
+      "providerID": "openrouter",
+      "modelID": "particle-ai/particle-1:free",
+      "variant": "max",
+      "status": "passed",
+      "elapsed": 80.6,
+      "tool_calls": 5,
+      "tested_at": "2026-12-23T12:08:58.205314+00:00",
+      "reason": "Five verified actions on synthetic screen; full desktop mission not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "iceman-free",
+      "variant": null,
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:22.749260+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "subq-savant-1.4-free",
+      "variant": "max",
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:10.604987+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "flint-v1.1-free",
+      "variant": null,
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:18.681043+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "hy4-flash-free",
+      "variant": "high",
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:07:33.386288+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "muse-ember-1.1-free",
+      "variant": "max",
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:06.544453+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "big-pickle",
+      "variant": null,
+      "status": "provider_blocked",
+      "elapsed": 4.0,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:14.681272+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "nemotron-3.5-lightning-free",
+      "variant": null,
+      "status": "provider_blocked",
+      "elapsed": 4.1,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:26.836031+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "deepseek-v4.1-flash-free",
+      "variant": "max",
+      "status": "provider_blocked",
+      "elapsed": 4.1,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:07:29.344796+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "mimo-v2.6-flash-free",
+      "variant": null,
+      "status": "provider_blocked",
+      "elapsed": 4.1,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:07:37.528070+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    },
+    {
+      "providerID": "opencode",
+      "modelID": "nemotron-3.5-super-vl-free",
+      "variant": "high",
+      "status": "provider_blocked",
+      "elapsed": 4.3,
+      "tool_calls": 0,
+      "tested_at": "2026-12-23T12:09:02.516558+00:00",
+      "reason": "Provider free usage limit reached (429); capability not evaluated."
+    }
+  ]
+}

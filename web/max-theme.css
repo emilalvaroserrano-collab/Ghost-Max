@@ -103,3 +103,4 @@ body #callStop{color:#ffd0d8;background:#2a0e15;border:1px solid #ff6b8166}
 body #callStop.call-stop-busy{background:#c81e3c;border-color:#ff8a9c}
 body #callStop.call-stop-stopped{background:#ff4d6a;border-color:#ff4d6a}
 body #callMinimize svg{width:var(--max-icon-size);height:var(--max-icon-size)}
+.model-row-meta .max-capability{color:var(--muted);font-size:10px}.model-row-meta .cap-pass{color:#8de3aa;background:#244936}.model-row-meta .cap-blocked,.model-row-meta .cap-failed{color:#ffc0b9;background:#4e2727}

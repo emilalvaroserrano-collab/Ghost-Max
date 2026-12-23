@@ -1311,6 +1311,10 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                     finals.append("[Safety] Max was stopped: %s. Every background task was cancelled and the "
                                   "mouse/keyboard are blocked. Tell the user in one short sentence; do not retry. "
                                   "Only the user can lift it (Resume Max button)." % s_ev.get("text"))
+                elif s_ev.get("type") == "control_taken":
+                    pending_notes.append("[Desktop control] User owns mouse and keyboard. Background tasks continue. Do not report cancellation. Wait for Give Back Control before foreground input.")
+                elif s_ev.get("type") == "control_returned":
+                    pending_notes.append("[Desktop control] User gave control back. Continue the SAME operator session from a fresh observation; do not delegate again.")
                 elif s_ev.get("type") == "resumed":
                     pending_notes.append("[Safety] The user pressed Resume Max. Nothing restarted by itself; "
                                          "earlier tasks stay cancelled. Wait for the user's next instruction.")

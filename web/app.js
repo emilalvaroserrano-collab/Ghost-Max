@@ -12,6 +12,7 @@
   const state = {
     mode: (() => { try { return localStorage.getItem(STORE_MODE) === "text" ? "text" : "live"; } catch (_) { return "live"; } })(),
     models: [],
+    capabilityResults: [],
     model: null,
     defaultModel: null,
     recommended: null,
@@ -313,6 +314,7 @@
     state.defaultModel = data.default || null;
     state.recommended = data.recommended || data.default || null;
     state.recent = data.recent || [];
+    try{const b=await api("/operator-capabilities.json");state.capabilityResults=Array.isArray(b.results)?b.results:[];}catch(_){}
     if (!$("modelModal").classList.contains("hidden")) renderModelList();
   }
 
@@ -414,6 +416,13 @@
     $("modelSearch").value = "";
     $("toolsOnly").checked = true;
     $("freeOnly").checked = false;
+    if($("testedOnly")){
+      $("testedOnly").checked=state.capabilityResults.some(x=>x.status==="passed");
+      if($("testedOnly").checked&&capabilityFor(state.pendingModel||{})?.status!=="passed"){
+        state.pendingModel=state.models.find(m=>capabilityFor(m)?.status==="passed")||null;
+        state.pendingVariant=state.pendingModel?capabilityFor(state.pendingModel).variant:null;
+      }
+    }
     renderModelList();
     $("modelModal").classList.remove("hidden");
     if (!matchMedia("(max-width: 760px)").matches) setTimeout(() => $("modelSearch").focus(), 50);
@@ -423,12 +432,18 @@
     $("modelModal").classList.add("hidden");
   }
 
+  function capabilityFor(m) {
+    const a=state.capabilityResults.filter(x=>x.providerID===m.providerID&&x.modelID===m.modelID);
+    return a.find(x=>x.status==="passed")||a[0]||null;
+  }
   function filteredModels() {
     const q = $("modelSearch").value.trim().toLowerCase();
     const toolsOnly = $("toolsOnly").checked;
     const freeOnly = $("freeOnly").checked;
+    const testedOnly = $("testedOnly")?.checked;
     return state.models.filter((m) => {
       if (toolsOnly && !m.tools) return false;
+      if (testedOnly && capabilityFor(m)?.status!=="passed") return false;
       if (freeOnly && !m.free) return false;
       if (!q) return true;
       return (
@@ -480,6 +495,11 @@
     if (m.free) meta.appendChild(el("span", "badge free", "free"));
     if (m.tools) meta.appendChild(el("span", "badge tools", "tools"));
     if (m.vision) meta.appendChild(el("span", "badge vision", "vision"));
+    const capability=capabilityFor(m);
+    if(capability){
+      const badge=el("span","badge max-capability "+(capability.status==="passed"?"cap-pass":capability.status==="provider_blocked"?"cap-blocked":"cap-failed"),capability.status==="passed"?"Tool test passed · "+capability.elapsed+"s":capability.status==="provider_blocked"?"Provider limit":"Test failed");
+      badge.title=capability.reason;meta.appendChild(badge);
+    }else {const badge=el("span","badge max-capability","Not tested");meta.appendChild(badge);}
     if (state.recommended && state.recommended.providerID === m.providerID && state.recommended.id === m.modelID) {
       meta.appendChild(el("span", "badge recommended", "recommended"));
     }
@@ -491,12 +511,12 @@
 
     row.addEventListener("click", () => {
       state.pendingModel = m;
-      state.pendingVariant = m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
+      state.pendingVariant = capabilityFor(m)?.status==="passed" ? capabilityFor(m).variant : m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
       renderModelList();
     });
     row.addEventListener("dblclick", () => {
       state.pendingModel = m;
-      state.pendingVariant = m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
+      state.pendingVariant = capabilityFor(m)?.status==="passed" ? capabilityFor(m).variant : m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
       applyModel();
     });
     return row;
@@ -1677,6 +1697,7 @@
     $("modelSearch").addEventListener("input", renderModelList);
     $("toolsOnly").addEventListener("change", renderModelList);
     $("freeOnly").addEventListener("change", renderModelList);
+    $("testedOnly")?.addEventListener("change",renderModelList);
     $("modelModal").addEventListener("click", (e) => {
       if (e.target === $("modelModal")) closeModelModal();
     });

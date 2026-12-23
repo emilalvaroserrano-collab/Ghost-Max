@@ -48,6 +48,8 @@ class SafetyMonitor:
         self.log_path = os.path.join(log_dir, "safety.jsonl") if log_dir else None
         self.lock = threading.RLock()
         self.on_stop = []          # fn(event): cancel workers
+        self.manual_takeover = None
+        self.takeover_latched = False
         self.subscribers = []      # fn(event): notify UIs / voice sessions
         self.busy_fns = []         # fn() -> bool: is any automation active?
         self.takeover_fns = []
@@ -65,6 +67,9 @@ class SafetyMonitor:
 
     def add_stop_handler(self, fn):
         self.on_stop.append(fn)
+
+    def set_manual_takeover_handler(self, fn):
+        self.manual_takeover=fn
 
     def add_busy_check(self, fn):
         self.busy_fns.append(fn)
@@ -91,7 +96,7 @@ class SafetyMonitor:
 
     def stopped(self):
         with self.lock:
-            return bool(self.local) or bool(self.daemon and self.daemon.get("stopped"))
+            return bool(self.local) or bool(self.daemon and self.daemon.get("stopped") and not self.takeover_latched)
 
     def status(self):
         with self.lock:
@@ -103,7 +108,7 @@ class SafetyMonitor:
                     "since": since, "daemon_ok": self.daemon_ok,
                     "monitor": {"tap": d.get("tap"), "keys": d.get("tap_sees_keys"),
                                 "mouse": d.get("tap_sees_mouse"), "listen_access": d.get("listen_access")},
-                    "running": d.get("running"), "automation_active": bool(d.get("automation_active")),
+                    "running": d.get("running"), "automation_active": bool(d.get("automation_active")), "takeover_paused": self.takeover_latched,
                     "last_stop": next((e.get("cancelled") for e in reversed(self.events)
                                        if e.get("type") == "stopped"), None) if stopped else None,
                     "events": self.events[-10:]}
@@ -124,6 +129,7 @@ class SafetyMonitor:
         reply = self.command("estop", reason=reason, detail=detail)
         st = (reply or {}).get("safety")
         with self.lock:
+            self.takeover_latched=False
             self.local = {"reason": reason, "detail": detail, "since": time.time(), "source": source}
             if st:
                 self.daemon, self.daemon_ok = st, True
@@ -139,12 +145,28 @@ class SafetyMonitor:
         st = (reply or {}).get("safety")
         with self.lock:
             self.local = None
+            self.takeover_latched=False
             if st:
                 self.daemon, self.daemon_ok = st, True
         if was["stopped"]:
             self._record({"type": "resumed", "by": by, "was": was["reason"]})
             self._notify({"type": "resumed", "by": by, "was": was["reason"]})
         return self.status()
+
+    def give_back_control(self):
+        with self.lock:
+            if self.local or (self.daemon and self.daemon.get("stopped") and not self.takeover_latched):
+                return False
+            if not self.takeover_latched:
+                return True
+            reply=self.command("arm")
+            st=(reply or {}).get("safety")
+            if not st or st.get("stopped") is not False:
+                return False
+            self.daemon=st;self.daemon_ok=True;self.takeover_latched=False
+        event={"type":"control_returned","by":"user","at":time.time()}
+        self._record(event);self._notify(event)
+        return True
 
     # -- watchdog -------------------------------------------------------------------
 
@@ -167,10 +189,22 @@ class SafetyMonitor:
                 if st.get("stopped"):
                     fire = st
             if not st.get("stopped") and prev.get("stopped") and not self.local:
+                self.takeover_latched=False
                 self._record({"type": "resumed", "by": "ghostd"})
         if fire:
-            self._fire({"type": "stopped", "reason": fire.get("reason"), "detail": fire.get("detail"),
-                        "source": "ghostd", "daemon": True})
+            ev={"type":"stopped","reason":fire.get("reason"),"detail":fire.get("detail"),"source":"ghostd","daemon":True}
+            # The native daemon remains physically latched. A manual takeover
+            # preserves pending jobs instead of treating it as an emergency Stop.
+            paused=False
+            if self.manual_takeover and not self.local and ev["reason"] in ("user_mouse","user_keyboard"):
+                try:
+                    self.manual_takeover(ev)
+                    with self.lock:self.takeover_latched=True
+                    paused=True
+                    notice=dict(ev,type="control_taken",text="User has mouse and keyboard control. Wait for Give Back Control before foreground actions.",at=time.time())
+                    self._record(notice);self._notify(notice)
+                except Exception as e:self.log("manual takeover could not be held: "+str(e))
+            if not paused:self._fire(ev)
         if any(self._safe(fn) for fn in self.busy_fns) and time.time() - self._last_busy > 1.0:
             self._last_busy = time.time()
             self.command("busy", seconds=3)

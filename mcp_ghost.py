@@ -1165,26 +1165,32 @@ def _stopped_error():
 
 # A user-owned foreground must never execute an old click when given back.
 # Keep the current tool call waiting, without acquiring the input lock.
-def _wait_for_foreground_control(check_job=None, timeout=90):
+def _wait_for_foreground_control(check_job=None, timeout=600):
     import control_hold
     if not control_hold.held():
         return False
     deadline = time.monotonic() + timeout
-    while control_hold.held():
+    control_hold.begin_wait()
+    try:
+        while control_hold.held():
+            if check_job is not None:
+                check_job()
+            st = safety_state(timeout=1.5)
+            # Native safety remains latched during a manual takeover until the
+            # user explicitly gives back control. Escape/UI stop still cancel.
+            if not st or (st.get("stopped") and st.get("reason") not in ("user_mouse","user_keyboard")):
+                raise ToolError("Desktop control request cancelled: Max stopped or safety unavailable.")
+            if time.monotonic() >= deadline:
+                raise ToolError("Waiting for Give Back Control timed out. No desktop action was executed.")
+            time.sleep(0.25)
         if check_job is not None:
             check_job()
         st = safety_state(timeout=1.5)
         if not st or st.get("stopped") is not False:
-            raise ToolError("Desktop control request cancelled: Max stopped or safety unavailable.")
-        if time.monotonic() >= deadline:
-            raise ToolError("Waiting for Give Control timed out. No desktop action was executed.")
-        time.sleep(0.25)
-    if check_job is not None:
-        check_job()
-    st = safety_state(timeout=1.5)
-    if not st or st.get("stopped") is not False:
-        raise ToolError("Max stopped or safety unavailable. No desktop action was executed.")
-    return True
+            raise ToolError("Max stopped or safety unavailable. No desktop action was executed.")
+        return True
+    finally:
+        control_hold.end_wait()
 
 def run_tool(name, args, source="agent"):
     """Run one tool through the approval gate. Raises ToolError when blocked."""
@@ -1195,7 +1201,7 @@ def run_tool(name, args, source="agent"):
     foreground = {"click","click_text","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_focus_tab","chrome_close_tab"}
     if name in foreground and not (name=="window" and str(args.get("action","")).lower() in ("list","ls","windows")):
         if _wait_for_foreground_control():
-            raise ToolError("User gave Max control. Re-observe the actual target window now and continue the authorized task with a fresh action; the previous action was NOT executed.")
+            raise ToolError("User gave Max control. Continue what you were doing. Re-observe the actual target window now and continue the authorized task with a fresh action; the previous action was NOT executed.")
     if name == "peekaboo_click_ui":
         import peekaboo_bridge as pb
         found=pb.target_info(args["job"],args["target"])
@@ -1986,12 +1992,15 @@ def _ghost_task(name,args):
     import control_hold
     job=args.get("job");data=leases.lease(job);actual=dict(args);actual.pop("job",None)
     st=safety_state(timeout=1.5)
-    if not st or st.get("stopped") is not False:raise ToolError("Max stopped or safety unavailable; no action executed.")
+    if not st:raise ToolError("Max safety unavailable; no action executed.")
+    manual=st.get("stopped") and st.get("reason") in ("user_mouse","user_keyboard")
+    if manual:control_hold.set_held(True,automatic=True)
+    elif st.get("stopped") is not False:raise ToolError("Max stopped; no action executed.")
     read=name in GHOST_TASK_READ or name=="window" and str(actual.get("action","")).lower() in ("list","ls","windows")
     if not read and control_hold.held():
         if _wait_for_foreground_control(lambda: leases.lease(job)):
             leases.update(job,{"ghost_observation":{}})
-            raise ToolError("User gave Max control. Re-observe the actual target window with get_ocr or screenshot, then continue the authorized task. The previous action was NOT executed.")
+            raise ToolError("User gave Max control. Continue what you were doing. Re-observe the actual target window with get_ocr or screenshot, then continue the authorized task. The previous action was NOT executed.")
     app=str(actual.get("app","")).strip()
     if app and any(x in app.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
     if name=="open_app" and not app:raise ToolError("Name the application explicitly before opening a target.")
@@ -2027,7 +2036,18 @@ def _ghost_task(name,args):
             if not all(_inside(bounds,float(actual.get(x,-10000)),float(actual.get(y,-10000))) for x,y in (("from_x","from_y"),("to_x","to_y"))):raise ToolError("Drag points must be inside the verified target window.")
         if app.casefold() in ("google chrome","chrome") and name=="click_text" and str(actual.get("text","")).strip().casefold() in ("search","tab search"):
             raise ToolError("Use fresh OCR coordinates inside the actual webpage search box, not Chrome Tab Search or address bar.")
-    result=run_tool(name,actual,source="ghost-operator-job:"+job[:8])
+    try:
+        result=run_tool(name,actual,source="ghost-operator-job:"+job[:8])
+    except InputHalted as e:
+        if e.reason not in ("user_mouse","user_keyboard"):
+            raise
+        # A physical user takeover must not cancel the job or blindly replay
+        # a partial input. Wait in this same tool call until explicit handback.
+        control_hold.set_held(True,automatic=True)
+        _wait_for_foreground_control(lambda:leases.lease(job))
+        leases.update(job,{"ghost_observation":{}})
+        typed=(" "+str(e.typed)+" characters were typed before interruption." if e.typed is not None else "")
+        raise ToolError("User gave control back. Continue what you were doing. The prior desktop input was interrupted."+typed+" Re-observe the current target and continue from the verified state, without restarting the task.")
     current=leases.lease(job);changes={"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":name,"app":app or observed,"status":"result returned"}]}
     if name in ("get_ocr","screenshot","inspect_at"):
         try:
