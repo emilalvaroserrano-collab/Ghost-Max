@@ -3,8 +3,8 @@ const palette=document.createElement("dialog");palette.id="maxCommandPalette";pa
 const header=document.createElement("div");header.className="max-command-head";const input=document.createElement("input");input.type="search";input.placeholder="Search commands…";input.setAttribute("aria-label","Search commands");input.autocomplete="off";const esc=document.createElement("kbd");esc.textContent="Esc";header.append(input,esc);const list=document.createElement("div");list.className="max-command-list";list.setAttribute("role","listbox");palette.append(header,list);document.body.append(palette);
 const mq=matchMedia("(min-width:761px) and (hover:hover)");
 function expand(){if(mq.matches&&app.classList.contains("desktop-sidebar-collapsed"))$("desktopSidebarToggle")?.click();if(!mq.matches&&!app.classList.contains("menu-open"))$("menuButton")?.click();}
-function settings(){expand();if(mq.matches&&!sidebar.classList.contains("desktop-settings-open"))$("desktopSettings")?.click();if(!mq.matches)$("maxOpenCodeToolsOpen")?.scrollIntoView({block:"nearest"});}
-function searchThreads(){expand();if(mq.matches&&sidebar.classList.contains("desktop-settings-open"))$("desktopSettings")?.click();setTimeout(()=>{$("mobileHistorySearch")?.scrollIntoView({block:"nearest"});$("mobileHistorySearch")?.focus()},80)}
+function settings(){window.MaxSettingsPage?.open();}
+function searchThreads(){window.MaxSettingsPage?.close();expand();setTimeout(()=>{$("mobileHistorySearch")?.scrollIntoView({block:"nearest"});$("mobileHistorySearch")?.focus()},80)}
 const click=(id,needsSettings=false)=>()=>{if(needsSettings)settings();$(id)?.click()};
 const commands=[
  {title:"Remote connection",sub:"Protected mobile URL",action:click("maxRemoteOpen",true)},
