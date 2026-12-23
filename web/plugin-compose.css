@@ -1,4 +1,4 @@
-.max-plugin-chip-row{max-width:640px;width:100%;margin:0 auto 6px;padding:0 4px;display:flex;gap:6px;align-items:center}
+.max-plugin-chip-row{max-width:640px;width:100%;margin:0 auto 6px;padding:0 4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .max-plugin-chip-row[hidden]{display:none!important}
 .max-plugin-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--line-strong);border-radius:20px;background:var(--accent-soft);color:var(--text);padding:4px 7px 4px 10px;font-size:12px}
 .max-plugin-chip-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

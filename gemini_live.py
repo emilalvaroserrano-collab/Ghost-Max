@@ -313,7 +313,11 @@ def parse_client_message(data):
         tool=msg.get("tool")
         if tool is not None and (not isinstance(tool,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",tool)):
             raise ClientMessageError("Invalid selected tool")
-        return {"type":"text","text":text,**({"tool":tool} if tool else {})}
+        tools=msg.get("tools")
+        if tools is not None and (not isinstance(tools,list) or not 1<=len(tools)<=8 or any(not isinstance(x,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",x) for x in tools)):
+            raise ClientMessageError("Invalid selected tools")
+        if tool and tools:raise ClientMessageError("Use one tool selection format")
+        return {"type":"text","text":text,**({"tool":tool} if tool else {}),**({"tools":list(dict.fromkeys(tools))} if tools else {})}
     if msg.get("conversationFocus") is True:
         return {"type": "conversation_focus"}
     if msg.get("end") is True:
@@ -644,7 +648,7 @@ PLUGIN_DECL = [
  {"name":"plugin_cancel","description":"Cancel a connector task in this voice session.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}}
 ]
 LIVE_TOOLS = [
-    {"name":"delegate_operator","description":"Send a computer-use objective to the selected OpenCode operator, which uses Ghost Max real mouse and keyboard. The voice session continues. Do not run direct desktop actions.","inputSchema":{"type":"object","properties":{"objective":{"type":"string"}},"required":["objective"]}},
+    {"name":"delegate_operator","description":"Send a computer-use objective to the selected OpenCode operator, with native OpenCode tools and optional Ghost Max desktop plugin. The voice session continues. Do not run direct desktop actions.","inputSchema":{"type":"object","properties":{"objective":{"type":"string"}},"required":["objective"]}},
     {"name":"operator_status","description":"Get computer operator progress and verified tool results.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}},
     {"name":"operator_cancel","description":"Cancel computer operator job(s) in this voice session.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}},
     {"name": "task_status", "description": "Progress of background desktop tasks (all recent, or one id). Answers instantly.",
@@ -663,7 +667,7 @@ LIVE_TOOLS = [
 ]
 
 TASK_PROMPT = """
-You are Gemini Live, the user's voice and conversation orchestrator. For EVERY desktop, browser, native app or computer-use request, call delegate_operator with the complete user objective. The selected OpenCode model is the only computer operator. It uses the Ghost Max real mouse, keyboard, OCR and native controls. Do not directly click, type, screenshot, open a site, search Chrome, or use direct Ghost desktop tools. Never claim execution from your own narration. Call operator_status for actual task progress/results and operator_cancel immediately when the user asks to stop. Keep conversation, voice output and live screen sharing independent while the operator works. Report real evidence; distinguish a completed action from an unverified result. If the worker cannot locate a target, ask it to verify the actual website field or exact window, not guess. A user's Take Control or Stop always overrides foreground input. The real mouse is shared; keep other work independent and stop foreground input when the user takes control. For a connected app plugin explicitly selected by the user or appropriate for the task, call list_connected_plugins if its exact ID is unknown, then delegate_plugin with the ID and full user objective. Prefer an appropriate connected plugin by default, respect a requested browser route. Progress and final results arrive automatically: acknowledge delegation once, wait for the result, never repeatedly call plugin_status without a new user question, and use plugin_cancel to stop. For browser/desktop requests or the Browser Use / Computer Use presets, delegate_operator regardless of whether a connector exists; when no suitable connected plugin is available, use the actual existing signed-in browser session for an authorized website task. Do not require a connector for ordinary browser use. Prefer a connected plugin when it suits the requested task, but respect an explicit browser route. Never expose passwords or credentials in outputs. Use delegate_coding only for coding work; never use it as a computer-control fallback. The user can switch operator model for the next job while your Gemini voice continues.
+You are Gemini Live, the user's voice and conversation orchestrator. For EVERY desktop, browser, native app or computer-use request, call delegate_operator with the complete user objective. The selected OpenCode model is the only computer operator. It uses normal OpenCode tools for research, files and coding, and its Ghost Max MCP plugin only for requested real mouse, keyboard, OCR and native app interaction. Do not force all steps into a desktop loop. Do not directly click, type, screenshot, open a site, search Chrome, or use direct Ghost desktop tools. Never claim execution from your own narration. Call operator_status for actual task progress/results and operator_cancel immediately when the user asks to stop. Keep conversation, voice output and live screen sharing independent while the operator works. Report real evidence; distinguish a completed action from an unverified result. If the worker cannot locate a target, ask it to verify the actual website field or exact window, not guess. A user's Take Control or Stop always overrides foreground input. The real mouse is shared; keep other work independent and stop foreground input when the user takes control. For a connected app plugin explicitly selected by the user or appropriate for the task, call list_connected_plugins if its exact ID is unknown, then delegate_plugin with the ID and full user objective. Prefer an appropriate connected plugin by default, respect a requested browser route. Progress and final results arrive automatically: acknowledge delegation once, wait for the result, never repeatedly call plugin_status without a new user question, and use plugin_cancel to stop. For browser/desktop requests or the Browser Use / Computer Use presets, delegate_operator regardless of whether a connector exists; when no suitable connected plugin is available, use the actual existing signed-in browser session for an authorized website task. Do not require a connector for ordinary browser use. Prefer a connected plugin when it suits the requested task, but respect an explicit browser route. Never expose passwords or credentials in outputs. Use delegate_coding only for coding work; never use it as a computer-control fallback. The user can switch operator model for the next job while your Gemini voice continues.
 """
 
 
@@ -1165,8 +1169,17 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 if memory:
                     memory.add_turn("gemini-live", live_id, "user", msg["text"])
                 selected=msg.get("tool")
+                tools=msg.get("tools") or ([selected] if selected else [])
                 text=msg["text"]
-                if selected:
+                if len(tools)>1:
+                    builtins={"browser-use","computer-use"}
+                    connected={v["id"] for v in await asyncio.to_thread(CONNECTOR_WORKER.connected)} if CONNECTOR_WORKER else set()
+                    if any(t not in builtins|connected for t in tools):
+                        await emit("error",text="One of the selected connectors is no longer connected.")
+                        continue
+                    text="[User selected tools: "+", ".join(tools)+". Respect visible browser/computer requests and delegate the appropriate selected tools. For connected plugin steps use delegate_plugin with the exact ID, using the actual tool results as inputs to later steps; for browser/computer steps use delegate_operator. Do not call unrelated connectors. Finish the whole user objective, not merely one step.] "+text
+                elif tools:
+                    selected=tools[0]
                     if selected in ("browser-use","computer-use"):
                         text="[User selected "+selected+"; delegate_operator for the actual interface. Do not use an app connector unless requested.] "+text
                     elif CONNECTOR_WORKER and selected in {v["id"] for v in await asyncio.to_thread(CONNECTOR_WORKER.connected)}:

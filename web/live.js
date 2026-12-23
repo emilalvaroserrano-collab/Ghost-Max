@@ -492,8 +492,9 @@ window.MaxLive = (onEvent) => {
       await connect(id);
       if (id !== generation) return;
       if (text) {
-        socket.send(JSON.stringify({text,...(tool?{tool}: {})}));
-        onEvent({kind:"sent",text,tool});
+        const selection=Array.isArray(tool)?{tools:tool}:tool?{tool}:{};
+        socket.send(JSON.stringify({text,...selection}));
+        onEvent({kind:"sent",text,...selection});
       } else {
         await startMic(id);
       }

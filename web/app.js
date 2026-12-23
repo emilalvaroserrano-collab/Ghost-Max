@@ -155,7 +155,7 @@
       setBusy(false);
     } else if (msg.kind === "sent") {
       state.items.push({kind:"user", text:msg.text});
-      if(msg.tool)window.MaxPluginCompose?.clear();
+      if(msg.tool||msg.tools?.length)window.MaxPluginCompose?.clear();
       fragment = null;
       if ($("input").value.trim() === msg.text) $("input").value = "";
       resizeInput();
@@ -479,6 +479,13 @@
     renderVariants();
   }
 
+  function preferredActionVariant(m){
+    const test=capabilityFor(m);
+    if(test?.status==="passed")return test.variant;
+    const variants=m.variants||[];
+    return ["none","low","minimal","fast"].find(v=>variants.includes(v))||m.variant||variants[0]||null;
+  }
+
   function modelRow(m) {
     const row = el("button", "model-row");
     row.type = "button";
@@ -511,12 +518,12 @@
 
     row.addEventListener("click", () => {
       state.pendingModel = m;
-      state.pendingVariant = capabilityFor(m)?.status==="passed" ? capabilityFor(m).variant : m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
+      state.pendingVariant = preferredActionVariant(m);
       renderModelList();
     });
     row.addEventListener("dblclick", () => {
       state.pendingModel = m;
-      state.pendingVariant = capabilityFor(m)?.status==="passed" ? capabilityFor(m).variant : m.variant || (m.variants && m.variants[m.variants.length - 1]) || null;
+      state.pendingVariant = preferredActionVariant(m);
       applyModel();
     });
     return row;
@@ -1295,12 +1302,12 @@
   // -----------------------------------------------------------------------
 
   let selectedToolTask=null;
-  async function runSelectedTool(text,tool) {
+  async function runSelectedTool(text,tools) {
     if(state.busy){toast("Wait for the current task to finish.","warn");return;}
-    const input=$("input");state.items.push({kind:"user",id:"local-"+Date.now(),text:"@"+tool.name+" "+text});
+    const input=$("input");state.items.push({kind:"user",id:"local-"+Date.now(),text:tools.map(x=>"@"+x.name).join(" ")+" "+text});
     input.value="";resizeInput();setBusy(true);scheduleRender();scrollToBottom();
     try{
-      const job=await api("/api/tool-task/submit",{method:"POST",body:JSON.stringify({id:tool.id,objective:text})});
+      const job=await api("/api/tool-task/submit",{method:"POST",body:JSON.stringify({ids:tools.map(x=>x.id),objective:text})});
       selectedToolTask=job.id;window.MaxPluginCompose.clear();
       const emitTask=t=>window.dispatchEvent(new CustomEvent("max:live-event",{detail:{kind:"coding",task:t}}));
       emitTask(job);
@@ -1323,11 +1330,11 @@
     if (!text) return;
     try{await refreshOperatorModel()}catch(e){toast("Operator model unavailable: "+e.message,"error",7000);return;}
     const attached=window.MaxPluginCompose?.selected();
-    if(attached){
-      const tool=await window.MaxPluginCompose.validate();
-      if(!tool){toast("The selected plugin is disconnected.","warn");return;}
-      if(isLive())return live.run(text,tool.id);
-      return runSelectedTool(text,tool);
+    if(attached?.length){
+      const tools=await window.MaxPluginCompose.validate();
+      if(!tools?.length){toast("A selected plugin is disconnected. Remove it or reconnect.","warn");return;}
+      if(isLive())return live.run(text,tools.map(x=>x.id));
+      return runSelectedTool(text,tools);
     }
     if (isLive()) return live.run(text);
     if (state.recording || state.transcribing || state.openingMic) {

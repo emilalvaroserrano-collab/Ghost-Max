@@ -1055,7 +1055,7 @@ class CodingWorker:
             "result": t["result"], "error": t["error"],
             "created": t["created"], "started": t["started"], "finished": t["finished"],
             "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
-            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "evidence": t.get("evidence"), "artifact_verification":t.get("artifact_verification"),
+            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "plugins":t.get("plugins"), "evidence": t.get("evidence"), "artifact_verification":t.get("artifact_verification"),
         }
 
     def _prune(self):
@@ -1479,7 +1479,7 @@ class CodingWorker:
 
 
 class OperatorWorker(CodingWorker):
-    """Voice-owned worker: pinned OpenCode model; only lease-scoped Ghost Max tools."""
+    """One native OpenCode session; Ghost Max is its optional lease-scoped desktop plugin."""
     def __init__(self,*args,timeout_s=None,idle_timeout_s=None,**kwargs):
         # A desktop workflow is not a 3-minute chat request. Keep a hard cap,
         # but don't terminate a job that is actively making measurable progress.
@@ -1498,11 +1498,14 @@ class OperatorWorker(CodingWorker):
             return "Computer operator stalled: no new model or tool progress for %ds. Review the last step; no blind retry." % allowance
         return None
 
-    def submit(self, objective, owner):
+    def submit(self, objective, owner, plugins=None):
         import peekaboo_bridge as pb
         objective=str(objective or "").strip()
         if not owner or not objective or len(objective)>4000: raise CodingError("objective and voice owner required")
         if SAFETY.blocked_error(): raise CodingError(SAFETY.blocked_error())
+        plugins=list(dict.fromkeys(plugins or []))
+        if plugins and (len(plugins)>8 or not set(plugins).issubset({x["id"] for x in CONNECTOR_WORKER.connected()})):
+            raise CodingError("One or more selected connectors are disconnected.")
         model=self._model_preference.selected()
         if not model: raise CodingError("No OpenCode operator model selected")
         with self.lock:
@@ -1512,7 +1515,7 @@ class OperatorWorker(CodingWorker):
                   "session_id":None,"status":"queued","progress":[],"result":None,"error":None,
                   "created":time.time(),"started":time.time(),"finished":None,"action_id":None,
                   "first_progress_s":None,"elapsed_s":None,"cancel":False,"source":"gemini-live",
-                  "owner":owner,"kind":"operator","engine":"ghost-max","model":model,"seen_ids":set(),"msg_sig":{},
+                  "owner":owner,"kind":"operator","engine":"opencode-native","model":model,"plugins":plugins,"seen_ids":set(),"msg_sig":{},
                   "lease":pb.create_lease(self.timeout_s+60)}
             pb.update(task["lease"],{"objective":objective})
             self.tasks[tid]=task; self.order.append(tid); self._prune()
@@ -1525,10 +1528,23 @@ class OperatorWorker(CodingWorker):
         if t.get("session_id"):
             try: self._oc("POST","/api/session/%s/interrupt"%urllib.parse.quote(t["session_id"],safe=""),{},timeout=5)
             except Exception: pass
+    def _native_agent_for_task(self,t):
+        agent=plugin_routing.ensure_operator_agent(LOCATION,t.get("plugins",[]))
+        known=self._oc("GET",oc_location("/api/agent"),timeout=10).get("data") or []
+        if not any(isinstance(a,dict) and agent in (a.get("name"),a.get("id")) for a in known):
+            if HUB.busy_sessions() or CONNECTOR_WORKER.busy() or any(x["status"] in ("queued","running") for x in CODING.status()["tasks"]):raise CodingError("Wait for existing jobs before loading the native OpenCode operator.")
+            self._oc("POST",oc_location("/api/location/reload"),timeout=35)
+            for _ in range(15):
+                if t["cancel"]:raise CodingError("Operator cancelled")
+                if set(t["plugins"]).issubset({x["id"] for x in CONNECTOR_WORKER.connected()}):break
+                time.sleep(1)
+        if t.get("plugins") and not set(t["plugins"]).issubset({x["id"] for x in CONNECTOR_WORKER.connected()}):raise CodingError("A selected connector disconnected.")
+        return agent
     def _dispatch(self,t):
         try:
             model=t["model"]
-            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":"max-ghost-worker",
+            agent=self._native_agent_for_task(t)
+            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":agent,
                   "location":{"directory":LOCATION},"model":{k:model[k] for k in ("providerID","id","variant") if model.get(k)}},timeout=30)
             sid=(res.get("data") or {}).get("id")
             if not sid: raise CodingError("No worker session")
@@ -1537,11 +1553,17 @@ class OperatorWorker(CodingWorker):
                 if t["cancel"]: self._interrupt(t); return
                 t["status"]="running"
             self._add_progress(t,{"type":"operator_model","text":"Selected OpenCode operator: "+operator_model_label(model)})
-            prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
-            prompt += "\nPlan the user's full sequence before acting. Skip repetitive narration between tool calls; the response stream already shows actual tool progress. Act, verify, then give a concise result. For each step, perform the shortest normal visible UI action, then verify its result. Do not endlessly scroll or re-read the same screen. If the target is missing, open/focus it once, inspect fresh window geometry, and choose a different verified method. Finder: when the user asks for Desktop, use open_app with app Finder and target ~/Desktop to make a real Finder window; confirm Desktop, then use Command+Shift+N (new folder), type the exact name and Return, and verify it exists. Use Command+T for a requested new Chrome tab, navigate to the actual requested webpage, locate the page search box with fresh OCR/AX, and type the query. TextEdit: Command+N, Shift+Command+T for plain text, progressive typing, Command+S and the save dialog; verify the actual file in Finder. When the objective explicitly asks to save a PNG screenshot, use ghost_task_save_screenshot on the verified report window and exact requested Desktop folder/file, then verify both files visibly. Cropped screenshot coordinates are local to the image: add its reported region origin; OCR center coordinates are already global screen points. Do not mark a multi-step task complete until the requested final artifact and final verification are observed. Report a precise partial result if blocked. If focus changes, never click coordinates from the previous app; re-focus and re-observe only while you own control. Respect Take Control and Stop at all times.\n"
+            prompt = ("Authorized user task: "+t["objective"]+"\n"
+                "You are the single native OpenCode operator. Use normal OpenCode tools for research, files and coding; follow real permission prompts. "
+                 "Please use the max-browser-use skill if you are going to browse the internet in the actual browser. Use Ghost Max MCP for requested visible browser or desktop mouse/keyboard interactions, not every file or research operation. "
+                "Do not use native shell or scripts to bypass foreground control or to simulate visible user activity. "
+                "Ghost Max job lease: "+t["lease"]+". Include this lease on every ghost_task call. "
+                "For an explicitly requested click, typing, screenshot or app interaction, use the relevant verified Ghost tool; observe the actual target before mutation, verify the result, and respect Take Control/Stop. "
+                "Use the shortest normal route that satisfies the user objective, preserve the user's files, and report actual verified results and blockers. No fabricated actions.\n")
+            if t.get("plugins"):prompt+="Selected connector plugins: "+", ".join(t["plugins"])+". Use them when appropriate within the user's authorization.\n"
             prompt += max_personalization.voice_guidance()
             if self._visible_viewer:
-                view = self._visible_viewer(LOCATION, sid, front=False, model=t["model"])
+                view = self._visible_viewer(LOCATION, sid, front=True, model=t["model"], full_tui=True)
                 self._add_progress(t, {"type":"terminal_view","text":"OpenCode Terminal viewer: "+view.get("state","unknown")})
             if t["cancel"]: self._interrupt(t); return
             self._verify_session_model(sid,model)
@@ -1572,11 +1594,19 @@ class OperatorWorker(CodingWorker):
         import peekaboo_bridge as pb
         try: evidence=pb.lease(t.get("lease")).get("evidence",[])
         except Exception: evidence=[]
+        ghost_evidence=list(evidence)
+        if status=="completed" and t.get("session_id"):
+            try:
+                messages=self._get_messages(t["session_id"])
+                evidence += plugin_routing.native_verified_calls(messages)
+                evidence += [dict(e,kind="connector") for ident in t.get("plugins",[]) for e in plugin_routing.verified_calls(ident,messages)]
+            except Exception: pass
         t["evidence"]=evidence
         pb.revoke(t.get("lease"))
-        if status=="completed" and not any(e.get("kind")=="ghost-max" for e in evidence):
+        explicit_desktop=str(t.get("objective","")).startswith(("Use the actual browser interface","Use actual desktop interaction"))
+        if status=="completed" and (not evidence or (explicit_desktop and not any(e.get("kind")=="ghost-max" for e in ghost_evidence))):
             status="failed"
-            kw["error"]="OpenCode returned text without actual Ghost Max tool evidence."
+            kw["error"]="OpenCode returned without verified tool evidence for the requested action."
         if status=="completed":
             files=self._requested_files(t.get("objective",""))
             if files is not None:
@@ -1643,12 +1673,14 @@ class ConnectorWorker(CodingWorker):
         if not objective or len(objective)>4000 or not owner:raise CodingError("Task and owner are required.")
         if SAFETY.blocked_error():raise CodingError(SAFETY.blocked_error())
         connected={x["id"]:x["name"] for x in self.connected()}
-        if not isinstance(plugin,str) or plugin not in connected:raise CodingError("Selected connector is not connected. Connect it first.")
+        plugins=[plugin] if isinstance(plugin,str) else plugin
+        if not isinstance(plugins,list) or not plugins or len(plugins)>8 or any(not isinstance(x,str) or x not in connected for x in plugins):raise CodingError("Selected connector is not connected. Connect it first.")
+        plugins=list(dict.fromkeys(plugins));plugin=plugins[0]
         model=self._model_preference.selected()
         if not model:raise CodingError("Select an OpenCode operator model.")
         with self.lock:
             tid="p"+str(next(self.counter))
-            t={"id":tid,"task_id":tid,"workspace":LOCATION,"objective":objective,"mode":"connector","kind":"connector","engine":"opencode-mcp","plugin":plugin,"session_id":None,"status":"queued","progress":[],"result":None,"error":None,"created":time.time(),"started":time.time(),"finished":None,"action_id":None,"first_progress_s":None,"elapsed_s":None,"cancel":False,"owner":owner,"model":model,"seen_ids":set(),"msg_sig":{}}
+            t={"id":tid,"task_id":tid,"workspace":LOCATION,"objective":objective,"mode":"connector","kind":"connector","engine":"opencode-mcp","plugin":plugin,"plugins":plugins,"session_id":None,"status":"queued","progress":[],"result":None,"error":None,"created":time.time(),"started":time.time(),"finished":None,"action_id":None,"first_progress_s":None,"elapsed_s":None,"cancel":False,"owner":owner,"model":model,"seen_ids":set(),"msg_sig":{}}
             self.tasks[tid]=t;self.order.append(tid);self._prune()
         self._emit({"type":"coding_started","task":self._public(t)})
         threading.Thread(target=self._dispatch_plugin,args=(t,),daemon=True,name="plugin-"+tid).start()
@@ -1659,7 +1691,7 @@ class ConnectorWorker(CodingWorker):
             refresh_catalog()
             with self.admissions:
                 plugin_routing.ensure_agents(LOCATION,CATALOG.keys())
-                name=plugin_routing.agent_name(t["plugin"])
+                name=plugin_routing.ensure_bundle(LOCATION,t["plugins"]) if len(t.get("plugins",[]))>1 else plugin_routing.agent_name(t["plugin"])
                 known=self._oc("GET",oc_location("/api/agent"),timeout=10).get("data") or []
                 if not any(isinstance(a,dict) and name in (a.get("name"),a.get("id")) for a in known):
                     if OPERATOR.busy() or HUB.busy_sessions() or any(x["status"] in ("queued","running") for x in CODING.status()["tasks"]):
@@ -1668,12 +1700,12 @@ class ConnectorWorker(CodingWorker):
                     # A scoped reload briefly reconnects configured MCP servers.
                     for _ in range(15):
                         if t["cancel"]:return
-                        if CATALOG_SETUP.info(t["plugin"])["status"]=="connected":break
+                        if all(CATALOG_SETUP.info(i)["status"]=="connected" for i in t.get("plugins",[t["plugin"]])):break
                         time.sleep(1)
                 self.agent_ready=True
             if t["cancel"]:return
-            if CATALOG_SETUP.info(t["plugin"])["status"]!="connected":raise CodingError("Connector disconnected before execution.")
-            body={"title":"Max plugin: "+t["plugin"],"agent":plugin_routing.agent_name(t["plugin"]),"location":{"directory":LOCATION},"model":{k:t["model"][k] for k in ("providerID","id","variant") if t["model"].get(k)}}
+            if not all(CATALOG_SETUP.info(i)["status"]=="connected" for i in t.get("plugins",[t["plugin"]])):raise CodingError("Connector disconnected before execution.")
+            body={"title":"Max plugin: "+t["plugin"],"agent":name,"location":{"directory":LOCATION},"model":{k:t["model"][k] for k in ("providerID","id","variant") if t["model"].get(k)}}
             sid=(self._oc("POST","/api/session",body,timeout=30).get("data") or {}).get("id")
             if not sid:raise CodingError("OpenCode did not return a connector session.")
             with self.lock:
@@ -1685,14 +1717,16 @@ class ConnectorWorker(CodingWorker):
                 self._add_progress(t,{"type":"terminal_view","text":"OpenCode Terminal: "+v.get("state","unknown")})
             if t["cancel"]:return
             self._add_progress(t,{"type":"operator_model","text":"Selected OpenCode operator: "+operator_model_label(t["model"])})
-            prompt="Explicit selected connector: max-"+t["plugin"]+". Use its actual MCP tools for the following user objective; no other connector, desktop or shell. Only act within the requested scope and provider consent. Verify the tool response. Objective: "+t["objective"]
+            prompt="Explicit selected connectors: "+", ".join("max-"+i for i in t.get("plugins",[t["plugin"]]))+". Use appropriate selected MCP tools for the following user objective; no other connector, desktop or shell. Only act within the requested scope and provider consent. Verify the tool response. Objective: "+t["objective"]
             self._verify_session_model(sid,t["model"])
             self._oc("POST","/api/session/"+urllib.parse.quote(sid,safe="")+"/prompt",{"text":prompt},timeout=30)
             self._run(t)
         except Exception as e:self._finish(t,"failed",error=operator_model_failure(t.get("model"),e) or str(e)[:300])
     def _finish(self,t,status,**kw):
         if status=="completed":
-            try:t["evidence"]=plugin_routing.verified_calls(t["plugin"],self._get_messages(t["session_id"]))
+            try:
+                messages=self._get_messages(t["session_id"])
+                t["evidence"]=[e for ident in t.get("plugins",[t["plugin"]]) for e in plugin_routing.verified_calls(ident,messages)]
             except Exception:t["evidence"]=[]
             if not t["evidence"]:
                 status="failed";kw["error"]="No successful tool result from selected connector. The model's text alone is not proof."
@@ -2441,12 +2475,13 @@ class Handler(BaseHTTPRequestHandler):
                         tid=str(body.get("task_id") or "")
                         if not re.fullmatch(r"[op][0-9]+",tid):raise CodingError("Invalid task ID")
                         return self.send_json(200,(OPERATOR if tid.startswith("o") else CONNECTOR_WORKER).cancel(tid,owner="composer"))
-                    ident=body.get("id");objective=body.get("objective")
-                    if not isinstance(ident,str):raise CodingError("Choose a tool.")
-                    if ident in plugin_routing.BUILTINS:
-                        prefix="Use the actual browser interface and existing signed-in website account if applicable. " if ident=="browser-use" else "Use actual desktop interaction. "
-                        return self.send_json(200,OPERATOR.submit(prefix+str(objective or ""),"composer"))
-                    return self.send_json(200,CONNECTOR_WORKER.submit(ident,objective,"composer"))
+                    ids=body.get("ids") or [body.get("id")];objective=body.get("objective")
+                    if not isinstance(ids,list) or not ids or len(ids)>8 or any(not isinstance(i,str) for i in ids):raise CodingError("Choose 1–8 tools.")
+                    ids=list(dict.fromkeys(ids));desktop=[i for i in ids if i in plugin_routing.BUILTINS];plugins=[i for i in ids if i not in plugin_routing.BUILTINS]
+                    if desktop:
+                        prefix="Use the actual browser interface and existing signed-in website account if applicable. " if "browser-use" in desktop else "Use actual desktop interaction. "
+                        return self.send_json(200,OPERATOR.submit(prefix+str(objective or ""),"composer",plugins=plugins))
+                    return self.send_json(200,CONNECTOR_WORKER.submit(plugins,objective,"composer"))
                 except (CodingError,AppConnectorError) as e:raise ApiError(400,str(e))
             if path == "/api/connector-catalog/action":
                 # The internet-facing Caddy route authenticates first. Restrict this path to

@@ -4,7 +4,9 @@ from pathlib import Path
 from unittest.mock import patch
 import peekaboo_bridge as pb
 import re
+import plugin_routing
 from types import SimpleNamespace
+oc_location=lambda x:x
 max_personalization=SimpleNamespace(voice_guidance=lambda: "")
 
 class CodingError(RuntimeError): pass
@@ -29,7 +31,9 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.t=tempfile.TemporaryDirectory()
         self.p=patch.object(pb,"WORKDIR",Path(self.t.name)); self.p.start()
-    def tearDown(self): self.p.stop();self.t.cleanup()
+        self.agent=patch.object(plugin_routing,"ensure_operator_agent",return_value="max-native-operator");self.agent.start()
+        self.known=patch.object(OperatorWorker,"_native_agent_for_task",return_value="max-native-operator");self.known.start()
+    def tearDown(self): self.known.stop();self.agent.stop();self.p.stop();self.t.cleanup()
     def wait(self,fn):
         for _ in range(200):
             if fn(): return
@@ -64,7 +68,7 @@ class Tests(unittest.TestCase):
         self.wait(lambda:not worker.busy())
         self.assertEqual(task["model"]["id"],"A")
         self.assertEqual(calls[0][1]["model"]["id"],"A")
-        self.assertEqual(calls[0][1]["agent"],"max-ghost-worker")
+        self.assertEqual(calls[0][1]["agent"],"max-native-operator")
         self.assertEqual(worker.status(owner="voice2")["tasks"],[])
         self.assertEqual(worker.status(task["task_id"],"voice1")["task"]["status"],"completed")
         self.assertTrue(events[-1]["task"]["evidence"])
@@ -86,6 +90,14 @@ class Tests(unittest.TestCase):
         self.wait(lambda:any(x.endswith("/interrupt") for x in calls))
         self.assertFalse(any(x.endswith("/prompt") for x in calls))
         self.assertEqual(worker.status(task["task_id"],"voice1")["task"]["status"],"cancelled")
+    def test_native_tool_evidence_and_explicit_desktop_guard(self):
+        def oc(method,path,body,timeout=None):return {"data":{"id":"s"}} if path=="/api/session" else {}
+        messages=[{"id":"a","type":"assistant","content":[{"type":"tool","name":"read","state":{"status":"completed"}},{"type":"text","text":"Verified file"}]},{"id":"b","type":"idle"}]
+        for goal,expected in [("Read the requested report","completed"),("Use actual desktop interaction. Click Finder","failed")]:
+            worker=OperatorWorker(oc_request_fn=oc,get_messages=lambda sid:messages)
+            task=worker.submit(goal,"v")
+            self.wait(lambda:not worker.busy())
+            self.assertEqual(worker.status(task["task_id"],"v")["task"]["status"],expected)
     def test_no_evidence_fails(self):
         def oc(method,path,body,timeout=None): return {"data":{"id":"s"}} if path=="/api/session" else {}
         worker=OperatorWorker(oc_request_fn=oc,get_messages=lambda sid:[{"type":"assistant","text":"Done"},{"type":"idle"}])

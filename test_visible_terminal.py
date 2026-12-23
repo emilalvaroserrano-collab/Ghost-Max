@@ -25,4 +25,13 @@ class VisibleTerminalTests(unittest.TestCase):
                 self.assertEqual(v.show_session(str(work),"ses_fixture",binary=str(cli),root=p/"launch")["state"],"attached")
                 self.assertEqual(launch.call_count,1)
 
+    def test_full_tui_attaches_the_exact_session(self):
+        with tempfile.TemporaryDirectory() as td:
+            cli=Path(td)/"opencode";cli.touch()
+            cmd=v.terminal_command(td,"ses_123",str(cli),full_tui=True)
+            self.assertIn("attach",cmd)
+            self.assertIn("ses_123",cmd)
+            self.assertNotIn("--prompt",cmd)
+            self.assertIn("OPENCODE_SERVER_PASSWORD",cmd)
+
 if __name__=="__main__":unittest.main()

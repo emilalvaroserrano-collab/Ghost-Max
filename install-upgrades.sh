@@ -16,6 +16,9 @@ cp "$SRC"/{server.py,model_integrations.py,skill_imports.py,app_connectors.py,co
 mkdir -p "$DEST/web" "$DEST/.opencode/agents"
 cp "$SRC"/web/* "$DEST/web/"
 cp "$SRC/.opencode/agents/ghost-operator.md" "$SRC/.opencode/agents/max-computer-worker.md" "$SRC/.opencode/agents/max-ghost-worker.md" "$DEST/.opencode/agents/"
+mkdir -p "$DEST/.opencode/skills/max-browser-use"
+cp "$SRC/.opencode/skills/max-browser-use/SKILL.md" "$DEST/.opencode/skills/max-browser-use/"
+(cd "$DEST" && python3 -c 'import plugin_routing; plugin_routing.ensure_operator_agent(".")')
 chmod +x "$DEST/ghost-remote.sh"
 
 echo "Configuring Ghost Max operator; preserving optional Peekaboo disabled"
