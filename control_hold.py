@@ -17,7 +17,7 @@ FG=PATH.with_name("max-foreground-active")
 def begin_foreground():
     import time,json,tempfile
     fd,tmp=tempfile.mkstemp(dir=FG.parent,prefix=".max-fg-");os.fchmod(fd,0o600)
-    with os.fdopen(fd,"w") as f:json.dump({"pid":os.getpid(),"until":time.time()+150},f)
+    with os.fdopen(fd,"w") as f:json.dump({"pid":os.getpid(),"until":time.time()+650},f)
     os.replace(tmp,FG)
 def end_foreground():
     try:FG.unlink()

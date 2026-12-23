@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 import socket
 import struct
 import subprocess
@@ -1905,6 +1906,81 @@ GHOST_TASK_NAMES=("computer_status","list_windows","list_apps","screenshot","get
 GHOST_TASK_READ=frozenset(("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","chrome_find_tabs","wait"))
 GHOST_TASK_TARGET=frozenset(("click_text","click","move_pointer","drag","scroll","type_text","press_key"))
 GHOST_TASK_PROTECTED=("max os","ghost max","ghost-max","ghost operator","chatgpt","keychain","passwords","terminal","script editor","automator")
+def _ghost_same_app(expected,observed):
+    aliases={"chrome":"google chrome","com.google.chrome":"google chrome","com.apple.finder":"finder","com.apple.textedit":"textedit","com.apple.safari":"safari"}
+    a=str(expected or "").strip().casefold();b=str(observed or "").strip().casefold()
+    return bool(a and b and aliases.get(a,a)==aliases.get(b,b))
+
+def _ghost_window(app=""):
+    """Only the actual frontmost app's visible layer-zero window, never background text."""
+    st,wins=windows_data("",False)
+    front=str(st.get("frontmost") or "")
+    if not front or (app and not _ghost_same_app(app,front)):raise ToolError("Target app is not frontmost. Focus "+(app or "the named app")+" and re-observe.")
+    if any(x in front.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
+    valid=[w for w in wins if _ghost_same_app(w.get("app"),front)]
+    return front,valid[0] if valid else None
+
+def _ghost_bounds(w,require=True):
+    if not w:
+        if require:raise ToolError("No visible target window. Open a real app window first (Finder: open_app with target ~/Desktop, or choose the requested folder).")
+        return None
+    return [float(w[k]) for k in ("x","y","w","h")]
+
+def _inside(bounds,x,y):
+    return bounds[0]<=x<bounds[0]+bounds[2] and bounds[1]<=y<bounds[1]+bounds[3]
+
+def _ghost_clip(bounds,region):
+    if not region:return bounds
+    x,y,w,h=map(float,region);a,b,c,d=bounds
+    left=max(x,a);top=max(y,b);right=min(x+w,a+c);bottom=min(y+h,b+d)
+    if right<=left or bottom<=top:raise ToolError("Requested region is outside the verified target window. Re-observe the actual app.")
+    return [left,top,right-left,bottom-top]
+
+def _ghost_save_screenshot(args):
+    import peekaboo_bridge as leases
+    import control_hold
+    job=args.get("job");data=leases.lease(job);objective=str(data.get("objective",""))
+    app=str(args.get("app","")).strip();target=str(args.get("path","")).strip()
+    if not app or not target:raise ToolError("Provide the verified report app and explicitly requested PNG path.")
+    if not re.search(r"(?i)\b(screenshot|screen capture)\b",objective):raise ToolError("The authorized task did not request a screenshot file.")
+    if not target.startswith("~/Desktop/"):raise ToolError("Use the explicitly requested folder on Desktop, e.g. ~/Desktop/Folder/Proof.png.")
+    parts=target[len("~/Desktop/"):].split("/")
+    if len(parts)!=2 or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,120}",x) or x in (".","..") for x in parts) or not parts[1].lower().endswith(".png"):
+        raise ToolError("Destination must be an explicit PNG inside one named Desktop folder.")
+    if any(part.casefold() not in objective.casefold() for part in parts):raise ToolError("Folder and PNG filename must both be explicitly requested in the task.")
+    desktop=Path(HOME)/"Desktop";parent=desktop/parts[0];dest=parent/parts[1]
+    if not parent.is_dir() or parent.is_symlink() or parent.resolve().parent!=desktop.resolve():raise ToolError("Create and verify the requested Desktop folder in Finder first.")
+    if dest.exists() or dest.is_symlink():raise ToolError("Screenshot file already exists; not overwritten.")
+    st=safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False or control_hold.held():raise ToolError("Max does not currently own the requested desktop input.")
+    front,w=_ghost_window(app);bounds=_ghost_bounds(w);obs=data.get("ghost_observation") or {}
+    if not _ghost_same_app(obs.get("app"),front) or obs.get("bounds")!=bounds or time.time()-float(obs.get("at",0))>45:raise ToolError("Observe the actual completed report window before saving proof.")
+    fd,tmp=tempfile.mkstemp(prefix="max-proof-",suffix=".png",dir="/tmp");os.close(fd)
+    try:
+        res=need_ok(daemon({"cmd":"screenshot","path":tmp,"region":bounds,"cursor":True},timeout=60),"Screenshot failed")
+        size=png_size(tmp)
+        if not size:raise ToolError("Screenshot did not produce a readable PNG.")
+        current,w2=_ghost_window(app)
+        if _ghost_bounds(w2)!=bounds:raise ToolError("Report window changed during capture. Re-observe it.")
+        leases.lease(job)
+        st=safety_state(timeout=1.5)
+        if not st or st.get("stopped") is not False or control_hold.held():raise ToolError("Screen evidence capture cancelled.")
+        # An exclusive no-follow save preserves existing files and avoids path redirection.
+        out=os.open(str(dest),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            with os.fdopen(out,"wb") as f,open(tmp,"rb") as source:
+                f.write(source.read())
+            if not png_size(dest):raise ToolError("Saved file is not a readable PNG.")
+        except Exception:
+            try:dest.unlink()
+            except OSError:pass
+            raise
+        current=leases.lease(job);leases.update(job,{"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":"save_screenshot","app":front,"status":"verified PNG saved","file":target}]})
+        return {"ok":True,"file":target,"width":size[0],"height":size[1],"bytes":dest.stat().st_size,"verified":True}
+    finally:
+        try:os.unlink(tmp)
+        except OSError:pass
+
 def _ghost_task(name,args):
     import peekaboo_bridge as leases
     import control_hold
@@ -1918,29 +1994,70 @@ def _ghost_task(name,args):
             raise ToolError("User gave Max control. Re-observe the actual target window with get_ocr or screenshot, then continue the authorized task. The previous action was NOT executed.")
     app=str(actual.get("app","")).strip()
     if app and any(x in app.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
+    if name=="open_app" and not app:raise ToolError("Name the application explicitly before opening a target.")
+    # A bare Finder activation leaves zero Finder windows. Open a real folder
+    # window, at Desktop when explicitly requested, instead of OCR-ing Chrome.
+    if name=="open_app" and _ghost_same_app(app,"Finder") and not actual.get("target"):
+        _,wins=windows_data("Finder",False)
+        if not any(_ghost_same_app(w.get("app"),"Finder") for w in wins):
+            actual["target"]="~/Desktop" if "desktop" in str(data.get("objective","")).casefold() else "~"
+    observed=None;bounds=None
+    if name in ("get_ocr","screenshot","inspect_at"):
+        observed,w=_ghost_window(app)
+        bounds=_ghost_bounds(w)
+        if name in ("get_ocr","screenshot"):
+            actual["region"]=_ghost_clip(bounds,actual.get("region"))
+        elif not _inside(bounds,float(actual.get("x",-10000)),float(actual.get("y",-10000))):
+            raise ToolError("The inspection point is outside the verified foreground app window.")
     if not read and name in GHOST_TASK_TARGET:
         if not app:raise ToolError("Specify the actual target app and verify its window first.")
         obs=data.get("ghost_observation") or {}
-        if obs.get("app", "").casefold()!=app.casefold() or time.time()-float(obs.get("at",0))>45:
-            raise ToolError("Observe the target app with get_ocr or screenshot after focusing it. Do not click or type on a stale observation.")
+        observed,w=_ghost_window(app);bounds=_ghost_bounds(w)
+        if not _ghost_same_app(obs.get("app"),observed) or obs.get("bounds")!=bounds or time.time()-float(obs.get("at",0))>45:
+            raise ToolError("Target window changed or observation is stale. Focus "+app+" and get fresh window-scoped OCR/screenshot; do not repeat the previous click.")
+        if name=="click_text":
+            actual["region"]=_ghost_clip(bounds,actual.get("region"))
+            offset=actual.get("offset")
+            if offset and any(abs(float(v))>12 for v in offset):raise ToolError("Use a verified coordinate inside the target window instead of a large text offset.")
+        if name in ("click","move_pointer","scroll"):
+            if name=="scroll" and ("x" not in actual or "y" not in actual):
+                actual["x"]=bounds[0]+bounds[2]/2;actual["y"]=bounds[1]+bounds[3]/2
+            if not _inside(bounds,float(actual.get("x",-10000)),float(actual.get("y",-10000))):raise ToolError("Point is outside the target app window. Choose a fresh point inside it.")
+        if name=="drag":
+            if not all(_inside(bounds,float(actual.get(x,-10000)),float(actual.get(y,-10000))) for x,y in (("from_x","from_y"),("to_x","to_y"))):raise ToolError("Drag points must be inside the verified target window.")
         if app.casefold() in ("google chrome","chrome") and name=="click_text" and str(actual.get("text","")).strip().casefold() in ("search","tab search"):
             raise ToolError("Use fresh OCR coordinates inside the actual webpage search box, not Chrome Tab Search or address bar.")
-    if name=="open_app" and not app:raise ToolError("Name the application explicitly before opening a target.")
     result=run_tool(name,actual,source="ghost-operator-job:"+job[:8])
-    current=leases.lease(job);changes={"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":name,"app":app,"status":"result returned"}]}
+    current=leases.lease(job);changes={"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":name,"app":app or observed,"status":"result returned"}]}
     if name in ("get_ocr","screenshot","inspect_at"):
-        try:observed=daemon({"cmd":"status"},timeout=3).get("frontmost","")
-        except Exception:observed=""
-        if observed and not any(x in observed.casefold() for x in GHOST_TASK_PROTECTED):changes["ghost_observation"]={"app":observed,"at":time.time()}
+        try:
+            after,w2=_ghost_window(observed)
+            if _ghost_bounds(w2)==bounds:changes["ghost_observation"]={"app":after,"bounds":bounds,"at":time.time()}
+            else:changes["ghost_observation"]={}
+        except Exception:changes["ghost_observation"]={}
     elif not read and name!="move_pointer":changes["ghost_observation"]={}
+    if name in ("open_app","focus_app") and isinstance(result,dict):
+        for _ in range(5):
+            try:
+                after,w2=_ghost_window(app)
+                if w2:break
+            except ToolError:pass
+            time.sleep(.25)
+        else:result.update({"focus_verified":False,"next":"No verified target window. Open the requested folder/window or focus the app, then observe. Never click background apps."})
+        if not result.get("next"):result.update({"focus_verified":True,"window":w2.get("title"),"bounds":_ghost_bounds(w2)})
     leases.update(job,changes)
     return result
 
 def _make_ghost_task_tool(name):
     src=TOOLS_BY_NAME[name];schema=json.loads(json.dumps(src["inputSchema"]));schema.setdefault("properties",{})["job"]={"type":"string","description":"Active operator job lease from the user task."};schema.setdefault("required",[]).append("job")
     if name in GHOST_TASK_TARGET and "app" not in schema["required"]:schema["required"].append("app")
+    if name in ("get_ocr","screenshot","inspect_at"):
+        schema["properties"]["app"]={"type":"string","description":"Optional expected frontmost app. Observation is restricted to its actual visible window."}
+
     return {"name":"ghost_task_"+name,"description":"Ghost Max real cursor/desktop tool: "+src["description"],"inputSchema":schema,"handler":lambda args:_ghost_task(name,args)}
 GHOST_OPERATOR_TOOLS=[_make_ghost_task_tool(n) for n in GHOST_TASK_NAMES]
+GHOST_OPERATOR_TOOLS.append({"name":"ghost_task_save_screenshot","description":"Save an actual PNG of the currently verified report app window to the explicitly requested named Desktop folder and filename. Never overwrites. Observe the window first; requires task lease, app and ~/Desktop/Folder/Proof.png path.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"app":{"type":"string"},"path":{"type":"string"}},"required":["job","app","path"],"additionalProperties":False},"handler":_ghost_save_screenshot})
+
 TOOLS.extend(GHOST_OPERATOR_TOOLS);TOOLS_BY_NAME.update({t["name"]:t for t in GHOST_OPERATOR_TOOLS})
 
 # ---------------------------------------------------------------------------

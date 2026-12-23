@@ -489,7 +489,7 @@ def get_all_messages(session_id):
             params = {"limit": "200", "cursor": cursor}
         try:
             res = oc_request("GET", "/api/session/%s/message?%s" % (
-                urllib.parse.quote(session_id, safe=""), urllib.parse.urlencode(params)))
+                urllib.parse.quote(session_id, safe=""), urllib.parse.urlencode(params)),timeout=15)
         except ApiError as e:
             if e.status == 404:
                 raise
@@ -1030,7 +1030,7 @@ class CodingWorker:
             "result": t["result"], "error": t["error"],
             "created": t["created"], "started": t["started"], "finished": t["finished"],
             "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
-            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "evidence": t.get("evidence"),
+            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "evidence": t.get("evidence"), "artifact_verification":t.get("artifact_verification"),
         }
 
     def _prune(self):
@@ -1234,6 +1234,14 @@ class CodingWorker:
             if task["status"] not in ("queued", "running"):
                 return
             task["progress"].append(dict(item, at=round(now, 3)))
+            kind=str(item.get("type",""))
+            if kind in ("assistant","tool","session.text.delta","session.reasoning.delta","session.tool.input.started","session.tool.called","session.tool.success","session.tool.failed"):
+                task["_last_progress_mono"]=time.monotonic()
+            if kind=="session.tool.called" or (kind=="tool" and item.get("status") in ("running","pending","preparing")):
+                task.setdefault("_tool_inflight_since",time.monotonic())
+            elif kind in ("session.tool.success","session.tool.failed") or (kind=="tool" and item.get("status") in ("completed","error","failed")):
+                task.pop("_tool_inflight_since",None)
+
             if task["first_progress_s"] is None:
                 task["first_progress_s"] = round(now - task["started"], 3)
             if len(task["progress"]) > 60:
@@ -1274,6 +1282,7 @@ class CodingWorker:
         if not kind or "session." not in kind:
             return
         text = data.get("text") or data.get("name") or data.get("tool") or data.get("summary") or ""
+        if kind.startswith("session.tool.input."):text=data.get("name") or data.get("tool") or "Preparing tool input"
         if isinstance(text, dict):
             text = json.dumps(text)[:200]
         self._add_progress(task, {"type": kind, "text": str(text)[:300]})
@@ -1353,10 +1362,15 @@ class CodingWorker:
             return True
         return False
 
+    def _deadline_reason(self,task,started,now):
+        if now-started>self.timeout_s:return "coding job timed out after %ds" % self.timeout_s
+        return None
+
     def _run(self, task):
         q = self.hub.subscribe() if self.hub is not None else None
         seen_ids, msg_sig = set(task.get("seen_ids") or ()), dict(task.get("msg_sig") or {})
-        started = time.time()
+        started = time.monotonic()
+        with self.lock:task["_last_progress_mono"]=started
         try:
             while True:
                 with self.lock:
@@ -1365,9 +1379,11 @@ class CodingWorker:
                     if task.get("cancel"):
                         self._finish(task, "cancelled", error="cancelled by user", reason="cancelled by user")
                         return
-                if time.time() - started > self.timeout_s:
-                    self._add_progress(task, {"type": "timeout", "text": "coding job timed out"})
-                    self._finish(task, "failed", error="coding job timed out after %ds" % self.timeout_s)
+                    now=time.monotonic()
+                    deadline=self._deadline_reason(task,started,now)
+                if deadline:
+                    self._add_progress(task, {"type": "timeout", "text": deadline})
+                    self._finish(task, "failed", error=deadline)
                     return
                 if q is not None:
                     try:
@@ -1402,6 +1418,24 @@ class CodingWorker:
 
 class OperatorWorker(CodingWorker):
     """Voice-owned worker: pinned OpenCode model; only lease-scoped Ghost Max tools."""
+    def __init__(self,*args,timeout_s=None,idle_timeout_s=None,**kwargs):
+        # A desktop workflow is not a 3-minute chat request. Keep a hard cap,
+        # but don't terminate a job that is actively making measurable progress.
+        super().__init__(*args,timeout_s=1800 if timeout_s is None else timeout_s,**kwargs)
+        self.idle_timeout_s=240 if idle_timeout_s is None else idle_timeout_s
+
+    def _deadline_reason(self,task,started,now):
+        elapsed=now-started
+        if elapsed>self.timeout_s:
+            return "Computer task reached its %d-minute maximum; stopped safely. Review the last verified step before resuming." % max(1,round(self.timeout_s/60))
+        last=task.get("_last_progress_mono",started)
+        inflight=task.get("_tool_inflight_since")
+        # Visible typing and explicit foreground handoff can legitimately take longer.
+        allowance=620 if inflight is not None else self.idle_timeout_s
+        if now-last>allowance:
+            return "Computer operator stalled: no new model or tool progress for %ds. Review the last step; no blind retry." % allowance
+        return None
+
     def submit(self, objective, owner):
         import peekaboo_bridge as pb
         objective=str(objective or "").strip()
@@ -1418,6 +1452,7 @@ class OperatorWorker(CodingWorker):
                   "first_progress_s":None,"elapsed_s":None,"cancel":False,"source":"gemini-live",
                   "owner":owner,"kind":"operator","engine":"ghost-max","model":model,"seen_ids":set(),"msg_sig":{},
                   "lease":pb.create_lease(self.timeout_s+60)}
+            pb.update(task["lease"],{"objective":objective})
             self.tasks[tid]=task; self.order.append(tid); self._prune()
         self._emit({"type":"coding_started","task":self._public(task)})
         threading.Thread(target=self._dispatch,args=(task,),name="operator-"+tid,daemon=True).start()
@@ -1440,6 +1475,7 @@ class OperatorWorker(CodingWorker):
                 if t["cancel"]: self._interrupt(t); return
                 t["status"]="running"
             prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
+            prompt += "\nPlan the user's full sequence before acting. For each step, perform the shortest normal visible UI action, then verify its result. Do not endlessly scroll or re-read the same screen. If the target is missing, open/focus it once, inspect fresh window geometry, and choose a different verified method. Finder: when the user asks for Desktop, use open_app with app Finder and target ~/Desktop to make a real Finder window; confirm Desktop, then use Command+Shift+N (new folder), type the exact name and Return, and verify it exists. Use Command+T for a requested new Chrome tab, navigate to the actual requested webpage, locate the page search box with fresh OCR/AX, and type the query. TextEdit: Command+N, Shift+Command+T for plain text, progressive typing, Command+S and the save dialog; verify the actual file in Finder. When the objective explicitly asks to save a PNG screenshot, use ghost_task_save_screenshot on the verified report window and exact requested Desktop folder/file, then verify both files visibly. Cropped screenshot coordinates are local to the image: add its reported region origin; OCR center coordinates are already global screen points. Do not mark a multi-step task complete until the requested final artifact and final verification are observed. Report a precise partial result if blocked. If focus changes, never click coordinates from the previous app; re-focus and re-observe only while you own control. Respect Take Control and Stop at all times.\n"
             prompt += max_personalization.voice_guidance()
             self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
             if t["cancel"]: self._interrupt(t); return
@@ -1447,6 +1483,23 @@ class OperatorWorker(CodingWorker):
         except Exception as e:
             self._finish(t,"failed",error="Operator worker failed: "+str(e)[:300])
             self._interrupt(t)
+    @staticmethod
+    def _requested_files(objective,home=None):
+        # Only validate filenames in an explicitly named Desktop folder.
+        if "desktop" not in str(objective).casefold():return None
+        found=re.search(r"(?i)\bfolder named\s+[\x22\x27]?([A-Za-z0-9][A-Za-z0-9._-]{0,99})",str(objective))
+        if not found:return None
+        names=sorted(set(re.findall(r"(?i)\b[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:txt|png|pdf|md|csv)\b",str(objective))))
+        if not names:return None
+        folder_name=found.group(1).rstrip(".")
+        folder=os.path.join(home or os.path.expanduser("~"),"Desktop",folder_name)
+        if not os.path.isdir(folder) or os.path.islink(folder):return {"folder":folder_name,"missing":names}
+        missing=[]
+        for name in names:
+            path=os.path.join(folder,name)
+            if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path)==0:missing.append(name)
+        return {"folder":folder_name,"missing":missing,"verified":[n for n in names if n not in missing]}
+
     def _finish(self,t,status,**kw):
         import peekaboo_bridge as pb
         try: evidence=pb.lease(t.get("lease")).get("evidence",[])
@@ -1456,8 +1509,20 @@ class OperatorWorker(CodingWorker):
         if status=="completed" and not any(e.get("kind")=="ghost-max" for e in evidence):
             status="failed"
             kw["error"]="OpenCode returned text without actual Ghost Max tool evidence."
+        if status=="completed":
+            files=self._requested_files(t.get("objective",""))
+            if files is not None:
+                t["artifact_verification"]=files
+                if files["missing"]:
+                    status="failed"
+                    kw["error"]="Operator reported completion but the requested Desktop output is missing: "+", ".join(files["missing"])
         done=super()._finish(t,status,**kw)
-        if status!="completed" and done: self._interrupt(t)
+        if status!="completed" and done:
+            try:
+                import control_hold
+                if control_hold.foreground_active():mcp_ghost.abort_input("operator ended")
+            except Exception:pass
+            self._interrupt(t)
         return done
     def status(self,task_id=None,owner=None):
         with self.lock:

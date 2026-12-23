@@ -3,6 +3,9 @@ import ast,itertools,json,os,queue,subprocess,tempfile,threading,time,unittest,u
 from pathlib import Path
 from unittest.mock import patch
 import peekaboo_bridge as pb
+import re
+from types import SimpleNamespace
+max_personalization=SimpleNamespace(voice_guidance=lambda: "")
 
 class CodingError(RuntimeError): pass
 class Safety:
@@ -31,6 +34,18 @@ class Tests(unittest.TestCase):
             if fn(): return
             time.sleep(.005)
         self.fail("worker timed out")
+    def test_desktop_deadline_and_artifact_verification(self):
+        w=OperatorWorker(oc_request_fn=lambda *a,**k:{},get_messages=lambda sid:[])
+        self.assertEqual(w.timeout_s,1800)
+        self.assertIsNone(w._deadline_reason({"_last_progress_mono":180},0,181))
+        self.assertIn("stalled",w._deadline_reason({"_last_progress_mono":0},0,241))
+        self.assertIsNone(w._deadline_reason({"_last_progress_mono":0,"_tool_inflight_since":1},0,400))
+        folder=Path(self.t.name)/"Desktop"/"MAX-Benchmark";folder.mkdir(parents=True)
+        objective="Open Desktop and create a folder named MAX-Benchmark. Save AI-Agent-Research.txt and Execution-Proof.png."
+        self.assertEqual(len(w._requested_files(objective,self.t.name)["missing"]),2)
+        for name in ("AI-Agent-Research.txt","Execution-Proof.png"):(folder/name).write_text("fixture")
+        self.assertEqual(w._requested_files(objective,self.t.name)["missing"],[])
+
     def test_pinned_model_and_evidence_owner(self):
         calls=[]; pref=Pref()
         worker=None
