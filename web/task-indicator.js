@@ -32,8 +32,8 @@ function start(){if(snap().mode!=="text")return null;if(active(current))return c
 function complete(c,status,error){if(!c||!active(c))return;c.needsControl=false;put(c,status==="completed"?"Completed":status==="stopped"?"Stopped":"Failed",status,status==="completed"?"OpenCode reported execution completed.":status==="stopped"?"Execution was interrupted.":"OpenCode reported a failure.",error)}
 function eventStage(d){return phase(d.name||toolNames.get(d.id))}
 function foreground(name){return /(?:^|[_-])(click(?:_text)?|type_text|press_key|scroll|drag|move_pointer|open_app|focus_app|quit_app|chrome_focus_tab|chrome_close_tab|window)$/.test(String(name||""));}
-function waitControl(c,name){if(!held||!foreground(name))return false;c.needsControl=true;put(c,"Waiting for you to give control","waiting","The next step needs the mouse or keyboard: "+clean(name)+". Background tasks can continue.");return true;}
-window.addEventListener("max:control-held",e=>{held=!!e.detail?.held;if(!held){for(const c of [current,...workers.values()])if(active(c)&&c.needsControl){c.needsControl=false;put(c,"Control returned · verifying target","waiting","User returned desktop control. Re-checking target before the next action.");}}});
+function waitControl(c,name){c.pendingTool=name;if(!held||!foreground(name))return false;c.needsControl=true;put(c,"Waiting for you to give control","waiting","The next step needs the mouse or keyboard: "+clean(name)+". Background tasks can continue.");return true;}
+window.addEventListener("max:control-held",e=>{held=!!e.detail?.held;if(held){for(const c of [current,...workers.values()])if(active(c)&&c.pendingTool)waitControl(c,c.pendingTool);}else{for(const c of [current,...workers.values()])if(active(c)&&c.needsControl){c.needsControl=false;put(c,"Control returned · verifying target","waiting","User returned desktop control. Re-checking target before the next action.");}}});
 
 window.addEventListener("max:busy-changed",e=>{if(e.detail?.busy&&snap().mode==="text")start();else if(!e.detail?.busy&&active(current)&&current.status!=="disconnected")put(current,"Verifying execution result","waiting");});
 window.addEventListener("max:session-changed",()=>{current=null;toolNames.clear();if(snap().busy)start()});
@@ -48,8 +48,8 @@ window.addEventListener("max:session-event",e=>{
  else if(t==="session.idle"){if(active(c)){const outcome=d.outcome;complete(c,outcome==="succeeded"?"completed":outcome==="interrupted"?"stopped":outcome==="failed"?"failed":"completed",d.error?.message);}}
  else if(t==="session.tool.input.started"){toolNames.set(d.id,d.name);put(c,"Preparing "+eventStage(d).toLowerCase(),"running");}
  else if(t==="session.tool.called"){const name=d.name||toolNames.get(d.id);if(!waitControl(c,name))put(c,eventStage(d),"running",eventStage(d)+" · "+clean(name||"operator tool"));}
- else if(t==="session.tool.success")put(c,"Waiting for operator response","waiting",eventStage(d)+" step completed.");
- else if(t==="session.tool.failed"){c.needsControl=false;put(c,"Waiting for operator response","waiting",eventStage(d)+" step failed: "+clean(d.error?.message||"Tool failed"));}
+ else if(t==="session.tool.success"){c.pendingTool=null;c.needsControl=false;put(c,"Waiting for operator response","waiting",eventStage(d)+" step completed.");}
+ else if(t==="session.tool.failed"){c.pendingTool=null;c.needsControl=false;put(c,"Waiting for operator response","waiting",eventStage(d)+" step failed: "+clean(d.error?.message||"Tool failed"));}
  else if(t==="permission.asked")put(c,"Waiting for approval","waiting","The operator requested permission.");
  else if(t==="permission.replied")put(c,"Waiting for operator response","waiting","Permission decision received.");
  else if(t==="session.text.delta"||t==="session.text.ended")put(c,"Generating response","running");
@@ -71,7 +71,7 @@ window.addEventListener("max:live-event",e=>{
  else {
    const p=(w.progress||[]).filter(x=>x.type==="tool").at(-1);
    if(p&&["running","preparing","pending"].includes(p.status)){if(!waitControl(c,p.name))put(c,phase(p.name),"running",phase(p.name)+" · "+clean(p.name));}
-   else put(c,"Waiting for operator response","waiting",w.status==="queued"?"Queued for OpenCode.":"OpenCode job active; waiting for the next tool or result.");
+   else {c.pendingTool=null;put(c,"Waiting for operator response","waiting",w.status==="queued"?"Queued for OpenCode.":"OpenCode job active; waiting for the next tool or result.");}
  }
 });
 window.addEventListener("max:desktop-activity",e=>{desktop=e.detail||desktop;if(desktop.stopped){if(active(current))complete(current,"stopped","Computer control stopped.");for(const c of workers.values())if(active(c))complete(c,"stopped","Computer control stopped.");}});
