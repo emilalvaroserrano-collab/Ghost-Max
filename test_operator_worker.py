@@ -5,6 +5,7 @@ from unittest.mock import patch
 import peekaboo_bridge as pb
 import re
 import plugin_routing
+import operator_reports
 from types import SimpleNamespace
 oc_location=lambda x:x
 max_personalization=SimpleNamespace(voice_guidance=lambda: "")

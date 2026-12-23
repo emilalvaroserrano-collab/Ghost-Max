@@ -54,6 +54,7 @@ from max_artifacts import MaxArtifacts, ArtifactError
 import max_personalization
 import visible_terminal
 import plugin_routing
+import operator_reports
 from connector_auth_flow import CatalogSetup
 import safety
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1404,6 +1405,12 @@ class CodingWorker:
                         self._add_progress(task, {"type": "tool", "name": c.get("name") or "tool",
                                                   "status": state.get("status") or "unknown"})
                 if text:
+                    if task.get("kind")=="operator" and task.get("session_id"):
+                        actual_tools=any(c.get("type")=="tool" and (c.get("state") or {}).get("status") in ("completed","success")
+                                         for prior in msgs if isinstance(prior,dict) for c in prior.get("content",[]) if isinstance(c,dict))
+                        for report in operator_reports.parse(text):
+                            if report["status"]!="completed" or actual_tools:
+                                operator_reports.REPORTS.add(task["session_id"],report)
                     self._add_progress(task, {"type": "assistant", "text": text[:400]})
                 if mid:
                     seen_ids.add(mid)
@@ -1574,6 +1581,7 @@ class OperatorWorker(CodingWorker):
                 "For an explicitly requested click, typing, screenshot or app interaction, use the relevant verified Ghost tool; observe the actual target before mutation, verify the result, and respect Take Control/Stop. "
                 "Use the shortest normal route that satisfies the user objective, preserve the user's files, and report actual verified results and blockers. No fabricated actions.\n")
             if t.get("plugins"):prompt+="Selected connector plugins: "+", ".join(t["plugins"])+". Use them when appropriate within the user's authorization.\n"
+            prompt += "\nUse the max-live-task-reporting skill. After each verified completed step emit one standalone line: MAX_REPORT: {\"step\":\"1\",\"status\":\"completed\",\"say\":\"A short factual spoken update.\"}. Use original step numbers and actual verified evidence. For a blocker use blocked or failed. Do not include credentials or private record contents.\n"
             prompt += max_personalization.voice_guidance()
             if self._visible_viewer:
                 view = self._visible_viewer(LOCATION, sid, front=True, model=t["model"], full_tui=True)
@@ -1628,6 +1636,9 @@ class OperatorWorker(CodingWorker):
                     status="failed"
                     kw["error"]="Operator reported completion but the requested Desktop output is missing: "+", ".join(files["missing"])
         done=super()._finish(t,status,**kw)
+        if done and t.get("session_id"):
+            phrase={"completed":"The operator task is finished and verified.", "failed":"The operator stopped because the task could not be completed.", "cancelled":"The operator task was cancelled."}.get(status)
+            if phrase:operator_reports.REPORTS.add(t["session_id"],{"step":"final","status":"completed" if status=="completed" else "failed","say":phrase})
         if status!="completed" and done:
             try:
                 import control_hold
@@ -2176,6 +2187,15 @@ class Handler(BaseHTTPRequestHandler):
                         if out.startswith(b"\x89PNG") and len(out)<65536:qr="data:image/png;base64,"+base64.b64encode(out).decode("ascii")
                     except (OSError,subprocess.SubprocessError):pass
                 return self.send_json(200,{"ok":True,"url":url,"qr":qr})
+            if path=="/api/operator/report-audio":
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin")!="http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):raise ApiError(403,"Open Max directly to hear reports.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required")
+                body=self.read_json();ident=body.get("id")
+                if not isinstance(ident,str) or not re.fullmatch(r"[0-9a-f]{32}",ident):raise ApiError(400,"Invalid report ID")
+                try:return self.send_bytes(200,operator_reports.REPORTS.speak(ident),"audio/wav")
+                except KeyError:raise ApiError(404,"Operator report expired")
+                except Exception:raise ApiError(503,"Ergo voice unavailable; read the text report instead")
             if path=="/api/project-ide/context":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"IDE context is local-only.")
                 try:return self.send_json(200,{"ok":True,"context":PROJECT_IDE.get((self.query().get("project_id") or ["ghost-max"])[0])})
@@ -2287,6 +2307,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live/tasks":
                 return self.send_json(200, {"ok": True, "tasks": gemini_live.TASKS.status(),
                                             "desktop_busy": desktop_lock.LOCK.busy()})
+            if path == "/api/operator/report-feed":
+                return self.send_json(200,{"ok":True,"reports":operator_reports.REPORTS.feed()})
             if path == "/api/operator/tasks":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Operator diagnostics are local-only.")
                 return self.send_json(200,OPERATOR.status())

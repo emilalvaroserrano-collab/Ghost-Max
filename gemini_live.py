@@ -1336,6 +1336,11 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 t = ev.get("task") or {}
                 await emit("coding", event=ev["type"], task=t)
                 tid = t.get("task_id") or t.get("id") or "?"
+                if t.get("kind")=="operator":
+                    # Operator speech comes from its own structured Ergo report stream.
+                    # The user can ask Gemini for status; unsolicited duplicate voice is avoided.
+                    ev=None
+                    continue
                 if ev["type"] == "coding_progress":
                     item = ev.get("item") or {}
                     line = item.get("text") or item.get("summary") or item.get("name") or ev.get("text") or ""

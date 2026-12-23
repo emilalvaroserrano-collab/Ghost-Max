@@ -26,6 +26,7 @@ window.MaxLive = (onEvent) => {
   // Gemini session-resumption handle: a reconnect sends it back so the conversation continues.
   let resumeHandle = null, outRate = 24000, micAt16k = true;
   const playing = new Set();
+  window.MaxLiveAudioBusy = () => playing.size > 0;
   let speakerOn = true;
   try { speakerOn = localStorage.getItem("ghost.liveSpeaker") !== "0"; } catch (_) {}
   const speaker = $("speaker");
