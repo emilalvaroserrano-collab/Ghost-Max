@@ -1,0 +1,21 @@
+.max-task-card{margin:5px 0 10px 42px;border:1px solid #ffffff17;border-radius:12px;background:#ffffff05;max-width:calc(100% - 42px);color:#d9c6b9;font-size:12px;overflow:hidden}
+.max-task-card summary{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;cursor:pointer;list-style:none}
+.max-task-card summary::-webkit-details-marker{display:none}
+.max-task-card summary::before{content:"›";font-size:17px;color:#ad9b90;transition:transform .15s}
+.max-task-card[open] summary::before{transform:rotate(90deg)}
+.max-task-card .max-task-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.max-task-card .max-task-time{font-size:10px;font-variant-numeric:tabular-nums;color:#9c928a;white-space:nowrap}
+.max-task-card .max-task-dots{display:inline-flex;gap:3px;align-items:center;min-width:16px}
+.max-task-card .max-task-dots i{display:block;width:4px;height:4px;border-radius:50%;background:#ffb67a;animation:max-task-pulse 1.2s ease-in-out infinite}
+.max-task-card .max-task-dots i:nth-child(2){animation-delay:.16s}.max-task-card .max-task-dots i:nth-child(3){animation-delay:.32s}
+.max-task-card[data-state="completed"] .max-task-dots,.max-task-card[data-state="failed"] .max-task-dots,.max-task-card[data-state="stopped"] .max-task-dots,.max-task-card[data-state="disconnected"] .max-task-dots{display:none}
+.max-task-card[data-state="failed"],.max-task-card[data-state="stopped"],.max-task-card[data-state="disconnected"]{border-color:#fa70704d;color:#ff9696;background:#ff43430a}
+.max-task-card[data-state="completed"] .max-task-title{color:#a6c8ad}
+.max-task-card .max-task-body{border-top:1px solid #ffffff12;padding:10px 12px;overflow-wrap:anywhere}
+.max-task-card .max-task-objective{white-space:pre-wrap;margin:0 0 8px;font:inherit;color:#e6d7cb;max-height:180px;overflow:auto}
+.max-task-card .max-task-steps{margin:0;padding-left:17px;color:#a99d95;max-height:220px;overflow:auto}
+.max-task-card .max-task-steps li{padding:3px 0}
+.max-task-card .max-task-error{margin:8px 0 0;color:#ff9696;white-space:pre-wrap}
+@keyframes max-task-pulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
+@media(max-width:760px){.max-task-card{margin-left:30px;max-width:calc(100% - 30px)}}
+@media(prefers-reduced-motion:reduce){.max-task-card .max-task-dots i{animation:none}}

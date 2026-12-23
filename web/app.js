@@ -564,6 +564,8 @@
           setModel(state.session.model, { persist: true });
         }
         await loadMessages();
+        const time = state.session?.time || {};
+        setBusy(Number(time.busy || 0) > Number(time.idle || 0));
         await syncSessionModel();
         updateSessionTitle();
         window.dispatchEvent(new CustomEvent("max:session-changed", { detail: { id: sid, title: state.session?.title || "" } }));
@@ -639,10 +641,25 @@
     const sid = state.sessionID, revision = eventRevision;
     reconcilePending = true;
     try {
-      const res = await api("/api/session/" + encodeURIComponent(sid) + "/messages");
+      const [res, info] = await Promise.all([
+        api("/api/session/" + encodeURIComponent(sid) + "/messages"),
+        force ? api("/api/session/" + encodeURIComponent(sid)).catch(()=>null) : Promise.resolve(null)
+      ]);
       if (sid !== state.sessionID || revision !== eventRevision || isLive()) return;
+      if (info?.data?.time) {
+        const time = info.data.time;
+        const running=Number(time.busy||0)>Number(time.idle||0);
+        window.dispatchEvent(new CustomEvent("max:session-snapshot",{detail:{running,items:res.items||[]}}));
+        setBusy(running);
+      }
       const items = Array.isArray(res.items) ? res.items : [];
       const pendingPermissions = state.items.filter((i) => i.kind === "permission" && !i.resolved);
+      const cards = state.items.filter(i=>i.kind==="work");
+      for (const card of cards) {
+        let seen=0,position=items.length;
+        for(let n=0;n<items.length;n++){if(items[n].kind==="user" && ++seen>card.anchor){position=n;break;}}
+        items.splice(position,0,card);
+      }
       state.items = items.concat(pendingPermissions);
       render();
     } finally { reconcilePending = false; }
@@ -680,13 +697,14 @@
       }
     });
     es.onopen = () => {
+      window.dispatchEvent(new CustomEvent("max:session-connection",{detail:{connected:true}}));
       if (state.eventOpenedOnce) {
         setTimeout(() => reconcileMessages(false).catch(() => {}), 700);
       }
       state.eventOpenedOnce = true;
     };
     es.onerror = () => {
-      // EventSource reconnects automatically. The polling fallback covers gaps.
+      window.dispatchEvent(new CustomEvent("max:session-connection",{detail:{connected:false}}));
     };
   }
 
@@ -928,6 +946,7 @@
   function setBusy(busy) {
     if (state.busy === busy) return;
     state.busy = busy;
+    window.dispatchEvent(new CustomEvent("max:busy-changed", {detail:{busy}}));
     $("busyBadge").classList.toggle("hidden", !busy);
     updateComposerState();
     scheduleRender();
@@ -937,7 +956,7 @@
     const chat = $("chat");
     const stick = nearBottom();
     const openTools = new Set();
-    document.querySelectorAll(".tool-card[open]").forEach((n) => openTools.add(n.dataset.id));
+    document.querySelectorAll(".tool-card[open], .max-task-card[open]").forEach((n) => openTools.add(n.dataset.id));
 
     const welcome = $("welcome");
     const hasItems = state.items.length > 0;
@@ -955,7 +974,9 @@
       const signature = JSON.stringify(item) + ":" + mode;
       let node = previous.get(key);
       if (node && node._maxSignature !== signature) {
-        if (item.kind === "assistant" && node._maxItem === item && item.text?.trim()) {
+        if (item.kind === "work" && window.MaxTaskIndicator) {
+          window.MaxTaskIndicator.updateCard(node,item);
+        } else if (item.kind === "assistant" && node._maxItem === item && item.text?.trim()) {
           node.querySelector(".assistant-text").textContent = item.text;
         } else {
           const replacement = renderItem(item, openTools);
@@ -973,7 +994,7 @@
       node._maxItem = item;
       desired.push(node);
     }
-    if (state.busy) {
+    if (state.busy && !state.items.some(i=>i.kind==="work" && ["running","queued","waiting"].includes(i.status))) {
       const waiting = state.items.some((i) => i.kind === "permission" && !i.resolved);
       const key = scope + ":thinking";
       let row = previous.get(key);
@@ -984,7 +1005,7 @@
         row.append(dots, el("span"));
         row.dataset.renderKey = key;
       }
-      const label = waiting ? "Waiting for your approval…" : "Max is working…";
+      const label = waiting ? "Waiting for your approval…" : (window.MaxTaskIndicator?.label() || "Max is working…");
       if (row.lastChild.textContent !== label) row.lastChild.textContent = label;
       desired.push(row);
     }
@@ -1040,6 +1061,7 @@
   }
 
   function renderItem(item, openTools) {
+    if (item.kind === "work") return window.MaxTaskIndicator?.renderCard(item,openTools) || null;
     if (item.kind === "user") {
       const row = el("div", "msg user");
       const body = el("div", "user-body");
@@ -1275,6 +1297,7 @@
       });
       state.lastEvent = Date.now();
     } catch (e) {
+      window.dispatchEvent(new CustomEvent("max:session-event",{detail:{type:"session.execution.failed",data:{error:{message:e.message}}}}));
       setBusy(false);
       addNotice("error", e.message);
       scheduleRender();
@@ -1569,6 +1592,13 @@
     setMode,
     openModel: openModelModal,
     getModel: () => ({ ref: state.model, info: modelInfo(state.model), live: isLive(), mode: state.mode }),
+    taskSnapshot: () => ({busy: state.busy, sessionID: state.sessionID, mode: state.mode,lastUser:state.items.slice().reverse().find(i=>i.kind==="user")?.text||""}),
+    upsertTaskCard: card => {
+      let item=state.items.find(i=>i.kind==="work" && i.id===card.id);
+      if(item) Object.assign(item, card);
+      else state.items.push({...card,kind:"work",anchor:state.items.filter(i=>i.kind==="user").length});
+      scheduleRender();
+    },
     active: () => !!(live && live.active()),
     stopLive: () => live ? live.end() : Promise.resolve(false),
   };
