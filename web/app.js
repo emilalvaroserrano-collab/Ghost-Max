@@ -145,6 +145,8 @@
   });
 
   let live, fragment;
+  let reconcilePending = false;
+  let eventRevision = 0;
   function liveEvent(msg) {
     window.dispatchEvent(new CustomEvent("max:live-event", { detail: msg }));
     if (msg.kind === "done" || msg.kind === "interrupt") {
@@ -632,13 +634,18 @@
   }
 
   async function reconcileMessages(force = false) {
-    if (!state.sessionID) return;
+    if (!state.sessionID || isLive() || reconcilePending) return;
     if (state.busy && !force) return;
-    const res = await api("/api/session/" + encodeURIComponent(state.sessionID) + "/messages");
-    const items = Array.isArray(res.items) ? res.items : [];
-    const pendingPermissions = state.items.filter((i) => i.kind === "permission" && !i.resolved);
-    state.items = items.concat(pendingPermissions);
-    render();
+    const sid = state.sessionID, revision = eventRevision;
+    reconcilePending = true;
+    try {
+      const res = await api("/api/session/" + encodeURIComponent(sid) + "/messages");
+      if (sid !== state.sessionID || revision !== eventRevision || isLive()) return;
+      const items = Array.isArray(res.items) ? res.items : [];
+      const pendingPermissions = state.items.filter((i) => i.kind === "permission" && !i.resolved);
+      state.items = items.concat(pendingPermissions);
+      render();
+    } finally { reconcilePending = false; }
   }
 
   function updateSessionTitle() {
@@ -687,6 +694,7 @@
     if (!ev || typeof ev !== "object") return;
     window.dispatchEvent(new CustomEvent("max:session-event", { detail: ev }));
     state.lastEvent = Date.now();
+    eventRevision++;
     const type = ev.type || "";
     const d = ev.data && typeof ev.data === "object" ? ev.data : {};
 
@@ -936,22 +944,54 @@
     welcome.classList.toggle("hidden", hasItems || state.busy);
 
     const box = $("messages");
-    box.replaceChildren();
-    for (const item of state.items) {
-      const node = renderItem(item, openTools);
-      if (node) box.appendChild(node);
+    const desired = [];
+    // Preserve existing DOM nodes across streaming updates and reconciliation.
+    // Recreating every row restarts its entrance animation and loses focus.
+    const previous = new Map(Array.from(box.children, n => [n.dataset.renderKey, n]));
+    const scope = state.sessionID || "live";
+    const mode = devMode() ? "technical" : "plain";
+    for (const [index, item] of state.items.entries()) {
+      const key = scope + ":" + item.kind + ":" + (item.id || index);
+      const signature = JSON.stringify(item) + ":" + mode;
+      let node = previous.get(key);
+      if (node && node._maxSignature !== signature) {
+        if (item.kind === "assistant" && node._maxItem === item && item.text?.trim()) {
+          node.querySelector(".assistant-text").textContent = item.text;
+        } else {
+          const replacement = renderItem(item, openTools);
+          if (!replacement) continue;
+          replacement.style.animation = "none";
+          node.replaceWith(replacement);
+          node = replacement;
+        }
+      } else if (!node) {
+        node = renderItem(item, openTools);
+      }
+      if (!node) continue;
+      node.dataset.renderKey = key;
+      node._maxSignature = signature;
+      node._maxItem = item;
+      desired.push(node);
     }
-
     if (state.busy) {
       const waiting = state.items.some((i) => i.kind === "permission" && !i.resolved);
-      const row = el("div", "thinking-row");
-      const dots = el("span", "thinking-dots");
-      dots.appendChild(el("i"));
-      dots.appendChild(el("i"));
-      dots.appendChild(el("i"));
-      row.appendChild(dots);
-      row.appendChild(el("span", "", waiting ? "Waiting for your approval…" : "Max is working…"));
-      box.appendChild(row);
+      const key = scope + ":thinking";
+      let row = previous.get(key);
+      if (!row) {
+        row = el("div", "thinking-row");
+        const dots = el("span", "thinking-dots");
+        dots.append(el("i"), el("i"), el("i"));
+        row.append(dots, el("span"));
+        row.dataset.renderKey = key;
+      }
+      const label = waiting ? "Waiting for your approval…" : "Max is working…";
+      if (row.lastChild.textContent !== label) row.lastChild.textContent = label;
+      desired.push(row);
+    }
+    const keep = new Set(desired);
+    for (const node of Array.from(box.children)) if (!keep.has(node)) node.remove();
+    for (let i = 0; i < desired.length; i++) {
+      if (box.children[i] !== desired[i]) box.insertBefore(desired[i], box.children[i] || null);
     }
 
     if (stick) scrollToBottom();
@@ -1091,7 +1131,7 @@
 
   function renderTool(item, openTools) {
     if (!devMode()) return renderToolPlain(item);
-    const status = item.status || "running";
+    const status = item.status === "completed" ? "success" : (item.status === "failed" ? "error" : item.status || "running");
     const details = el("details", "tool-card status-" + status);
     details.dataset.id = item.id;
     if (openTools.has(item.id)) details.open = true;
@@ -1130,7 +1170,7 @@
   }
 
   function renderToolPlain(item) {
-    const status = item.status || "running";
+    const status = item.status === "completed" ? "success" : (item.status === "failed" ? "error" : item.status || "running");
     const row = el("div", "tool-card tool-plain status-" + status);
     row.dataset.id = item.id;
     row.appendChild(el("span", "tool-icon", toolIcon(item.name)));
