@@ -38,6 +38,7 @@
 <link rel="stylesheet" href="/mobile-chrome.css?v=1">
 <link rel="stylesheet" href="/mobile-plugins.css?v=4">
 <link rel="stylesheet" href="/plugin-tools-pages.css?v=2">
+<link rel="stylesheet" href="/opencode-panel.css?v=1">
 </head>
 <body>
   <div class="ambient ambient-a"></div>
@@ -147,9 +148,9 @@
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h3l2-5 4 10 2-5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           Activity &amp; approvals
         </button>
-        <button class="side-action gx-workspace-open" data-workspace-panel="coding" title="Coding worker progress">
+        <button class="side-action gx-workspace-open" data-oc-log-open title="OpenCode execution logs">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 6-4 4 4 4M13 6l4 4-4 4M11 4l-2 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Coding tasks
+          OpenCode logs
         </button>
         <button class="side-action gx-open-btn" data-gx-open="clipboard" title="Clipboard center">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="3.5" width="10" height="14" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.8v-.6c0-.3.2-.5.5-.5h4c.3 0 .5.2.5.5v.6M8 8.5h4M8 11.5h4M8 14.5h2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -186,7 +187,7 @@
           <span id="agentActivity" class="agent-activity" aria-live="polite"><i aria-hidden="true"></i><span>Ready</span></span>
           <span id="busyBadge" class="busy-badge hidden"><span class="spinner"></span> working</span>
         </div>
-        <div class="topbar-actions">
+        <div class="topbar-actions"><button id="ocLogToggle" class="icon-button desktop-only" type="button" aria-label="OpenCode logs" aria-expanded="false" title="OpenCode logs"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="m6 7 3 3-3 3m5 0h3"/></svg></button>
           <button id="peekTop" class="icon-button" title="Screen peek" aria-label="Screen peek">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
           </button>
@@ -291,6 +292,7 @@
         <div class="composer-hint" id="privacyHint">Voice, messages and requested screen data are sent to Google.</div>
       </footer>
     </main>
+<aside id="ocLogPanel" class="oc-log-panel" aria-label="OpenCode live execution logs" hidden><header class="oc-log-bar"><strong>OpenCode · Live logs</strong><button id="ocLogClose" aria-label="Close logs" type="button">×</button></header><div id="ocLogConnection" class="oc-log-connection">Waiting for OpenCode</div><div class="oc-log-meta"><span id="ocLogModel">No active task</span><span id="ocLogStatus">Idle</span></div><div class="oc-log-filters"><select id="ocLogJobs" aria-label="OpenCode task"></select><select id="ocLogFilter" aria-label="Filter tool type"><option value="all">All actions</option><option value="desktop">Desktop</option><option value="browser">Browser</option><option value="terminal">CLI / Coding</option><option value="connector">Connector</option><option value="status">Status</option></select></div><div id="ocLogBody" class="oc-log-body"></div></aside>
   </div>
 
   <section id="callScreen" class="call-screen hidden" role="dialog" aria-modal="true" aria-label="Call with Max">
@@ -543,5 +545,6 @@
 <section id="maxSkillsPageList" class="max-skills-page-body"><div class="max-skills-intro"><h3>My skills</h3><p>Reusable instructions available to Max and OpenCode.</p></div><button id="maxCreateSkillOpen" class="max-page-primary" type="button"><span aria-hidden="true">+</span> Create skill</button><label class="max-plugin-search max-skill-search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="maxSkillsPageSearch" type="search" placeholder="Search skills" aria-label="Search skills" autocomplete="off"></label><div id="maxSkillsPageCount" class="max-skills-caption"></div><button id="maxSkillsPageReload" class="max-page-secondary" type="button" hidden>Reload saved skills</button><div id="maxSkillsPageRows" aria-live="polite"></div><p id="maxSkillsPageNotice" role="status" class="max-page-notice"></p><button id="maxSkillsPageImport" class="max-page-secondary" type="button">Import local skills on Mac</button></section>
 <section id="maxCreateSkillPage" class="max-skills-page-body" hidden><div class="max-skills-intro"><h3>Create a reusable skill</h3><p>Describe a workflow once. Max saves it as an Agent Skills SKILL.md for OpenCode.</p></div><form id="maxCreateSkillForm"><label>Skill name<input id="maxCreateSkillName" required maxlength="64" pattern="[a-z0-9][a-z0-9-]{0,63}" placeholder="e.g. weekly-project-review" autocomplete="off" autocapitalize="none"></label><label>Description<input id="maxCreateSkillDescription" required maxlength="240" placeholder="When should Max use this skill?"></label><label>Instructions<textarea id="maxCreateSkillInstructions" required maxlength="20000" rows="10" placeholder="Write the steps, tools, expected result, and constraints…"></textarea></label><p class="max-skills-caption">Saving registers instructions; it does not execute the workflow.</p><button id="maxCreateSkillSave" class="max-page-primary" type="submit">Save Skill</button><button id="maxCreateSkillCancel" class="max-page-secondary" type="button">Cancel</button><p id="maxCreateSkillNotice" role="status" class="max-page-notice"></p></form></section></dialog>
 <script src="/plugin-tools-pages.js?v=2"></script>
+<script src="/opencode-panel.js?v=1"></script>
 </body>
 </html>
