@@ -969,7 +969,30 @@
     const previous = new Map(Array.from(box.children, n => [n.dataset.renderKey, n]));
     const scope = state.sessionID || "live";
     const mode = devMode() ? "technical" : "plain";
-    for (const [index, item] of state.items.entries()) {
+    // Work status belongs after the conversation content for its turn. An active
+    // job stays at the very bottom, even as new assistant deltas arrive.
+    const entries = Array.from(state.items.entries());
+    const cards = entries.filter(([,item])=>item.kind==="work");
+    const activeStates = new Set(["running","queued","waiting","disconnected"]);
+    const historical = cards.filter(([,item])=>!activeStates.has(item.status));
+    const activeCards = cards.filter(([,item])=>activeStates.has(item.status));
+    const displayEntries=[];
+    let turn=0;
+    const emitted=new Set();
+    const appendHistorical=(through)=>{
+      for(const entry of historical) {
+        const [index,item]=entry;
+        if(!emitted.has(index) && Math.max(1,item.anchor||0)<=through){displayEntries.push(entry);emitted.add(index);}
+      }
+    };
+    for(const entry of entries) {
+      if(entry[1].kind==="work")continue;
+      if(entry[1].kind==="user"){appendHistorical(turn);turn++;}
+      displayEntries.push(entry);
+    }
+    appendHistorical(Infinity);
+    displayEntries.push(...activeCards);
+    for (const [index, item] of displayEntries) {
       const key = scope + ":" + item.kind + ":" + (item.id || index);
       const signature = JSON.stringify(item) + ":" + mode;
       let node = previous.get(key);
@@ -994,7 +1017,7 @@
       node._maxItem = item;
       desired.push(node);
     }
-    if (state.busy && !state.items.some(i=>i.kind==="work" && ["running","queued","waiting"].includes(i.status))) {
+    if (state.busy && !state.items.some(i=>i.kind==="work" && ["running","queued","waiting","disconnected"].includes(i.status))) {
       const waiting = state.items.some((i) => i.kind === "permission" && !i.resolved);
       const key = scope + ":thinking";
       let row = previous.get(key);

@@ -1,5 +1,5 @@
 (()=>{"use strict";
-const workers=new Map(),toolNames=new Map();let current=null,seq=0,desktop={busy:false,stopped:false},connected=true,held=false;
+const workers=new Map(),toolNames=new Map();let current=null,seq=0,desktop={busy:false,stopped:false},connected=true,held=false,livePhase="Waiting for Max response";
 const active=c=>c&&["running","waiting","queued","disconnected"].includes(c.status);
 const snap=()=>window.MaxApp?.taskSnapshot?.()||{};
 function phase(name){
@@ -74,7 +74,10 @@ window.addEventListener("max:live-event",e=>{
    else {c.pendingTool=null;put(c,"Waiting for operator response","waiting",w.status==="queued"?"Queued for OpenCode.":"OpenCode job active; waiting for the next tool or result.");}
  }
 });
-window.addEventListener("max:desktop-activity",e=>{desktop=e.detail||desktop;if(desktop.stopped){if(active(current))complete(current,"stopped","Computer control stopped.");for(const c of workers.values())if(active(c))complete(c,"stopped","Computer control stopped.");}});
+// A latched desktop stop does not mean a model/terminal task failed. Wait for
+// actual execution interrupted/failed events, not the recurring safety poll.
+window.addEventListener("max:desktop-activity",e=>{desktop=e.detail||desktop;});
+window.addEventListener("max:live-event",e=>{const d=e.detail||{};if(d.kind==="sent"||d.kind==="user")livePhase="Waiting for Max response";else if(d.kind==="assistant")livePhase="Generating response";else if(d.kind==="tool")livePhase=d.status==="running"?"Executing "+phase(d.name).toLowerCase():"Waiting for operator response";else if(d.kind==="error")livePhase="Response failed";else if(d.kind==="done")livePhase="Waiting for Max response";});
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;}
 function updateCard(node,c){
  const give=node.querySelector(".max-task-give");give.hidden=!(c.needsControl&&held&&window.MaxDesktopControl);
@@ -88,6 +91,6 @@ function tick(node){const secs=Math.max(0,Math.floor(((Number(node.dataset.finis
 function renderCard(c,open){const node=el("details","max-task-card");node.dataset.id=c.id;node.open=open.has(c.id);
  const summary=el("summary"),dots=el("span","max-task-dots");dots.setAttribute("aria-hidden","true");dots.append(el("i"),el("i"),el("i"));const title=el("span","max-task-title");title.setAttribute("role","status");title.setAttribute("aria-live","polite");const give=el("button","max-task-give","Give Control");give.type="button";give.hidden=true;give.onclick=async e=>{e.preventDefault();e.stopPropagation();give.disabled=true;try{await window.MaxDesktopControl?.give();}catch(err){give.title=err.message;}finally{give.disabled=false;}};summary.append(dots,title,give,el("time","max-task-time"));
  const body=el("div","max-task-body");body.append(el("pre","max-task-objective"),el("ol","max-task-steps"),el("p","max-task-error"));node.append(summary,body);updateCard(node,c);return node;}
-window.MaxTaskIndicator={renderCard,updateCard,label:()=>active(current)?current.stage+"…":""};
+window.MaxTaskIndicator={renderCard,updateCard,label:()=>snap().mode==="live"?livePhase+"…":active(current)?current.stage+"…":"Waiting for OpenCode response…"};
 setInterval(()=>document.querySelectorAll(".max-task-card").forEach(tick),1000);
 })();
