@@ -14,7 +14,7 @@ move(activity,["sidebarStatus",scroll.querySelector('[data-gx-open="screen"]'),s
 const device=group("Device & remote access","Connect the phone and manage installation.");
 move(device,["maxRemoteOpen",scroll.querySelector('a[href="/"]')]);
 const install=()=>{const n=footer.querySelector(".max-install-menu");if(n)device.append(n)};install();document.addEventListener("DOMContentLoaded",install,{once:true});
-const plugin=el("button","max-sidebar-link");plugin.type="button";plugin.id="maxSidebarPlugins";plugin.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>Plugins</span>';
+const plugin=el("button","max-sidebar-link");plugin.type="button";plugin.id="maxSidebarPlugins";plugin.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path stroke-linejoin="round" d="M4 5h5V3.5a2 2 0 0 1 4 0V5h6v5h1.5a2 2 0 0 1 0 4H19v6h-6v-1.5a2 2 0 0 0-4 0V20H4v-6h1.5a2 2 0 0 0 0-4H4z"/></svg><span>Plugins</span>';
 const connectors=$("maxConnectorsOpen");connectors.classList.add("max-sidebar-link");
 footer.classList.remove("max-desktop-only");settings.classList.remove("max-desktop-only");settings.setAttribute("aria-controls","settingsSheet");
 footer.prepend(plugin,connectors);
