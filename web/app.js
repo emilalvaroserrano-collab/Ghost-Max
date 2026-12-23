@@ -1534,6 +1534,7 @@
   };
 
   function bindEvents() {
+    document.addEventListener("ghost:models-refresh",()=>loadModels().catch(()=>{}));
     $("newChat").addEventListener("click", newChat);
     $("modelButton").addEventListener("click", openModelModal);
     $("modelTop").addEventListener("click", openModelModal);

@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Max tab safety</title><link rel="stylesheet" href="popup.css"></head>
+<body><h2>Max · selected tab</h2><div id="status" role="status"></div><p>Protect only this signed-in tab. You control activation. Existing cookies stay in Chrome; this extension does not read them, page text, or passwords.</p>
+<label>Allowed sites<textarea id="allowed" rows="3" placeholder="example.com"></textarea></label>
+<label>Blocked sites<textarea id="blocked" rows="2" placeholder="private.example.com"></textarea></label>
+<div class="row"><button id="protect">Protect this tab</button><button id="stop">Stop protection</button></div>
+<label>Go to an approved HTTPS address<input id="url" type="text" placeholder="https://example.com"></label><button id="go" disabled>Go in protected tab</button>
+<p class="small">No automation or permissions are granted by this extension. New tabs and extension/browser restarts require separate approval. Block rules apply to network requests, not all cached or non-network Chrome pages.</p>
+<script src="policy.js"></script><script src="popup.js"></script></body></html>

@@ -1,3 +1,4 @@
+import max_personalization
 """Loopback bridge between browser PCM audio and Gemini Live."""
 import asyncio
 import base64
@@ -550,6 +551,7 @@ result shows. A task notice saying steps ran or completed is not confirmation.
 If you did not confirm it with a real tool result, say "I could not confirm"
 and do not claim it worked."""
     instructions += TASK_PROMPT
+    instructions += max_personalization.voice_guidance()
     functions = []
     for tool in list(mcp_ghost.TOOLS) + LIVE_TOOLS:
         schema = gemini_schema(tool["inputSchema"])

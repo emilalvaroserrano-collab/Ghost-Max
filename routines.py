@@ -188,7 +188,7 @@ def describe_schedule(sched):
 
 def is_due(schedule, last_fired, now):
     """last_fired / now are epoch seconds. Daily runs fire within an hour of their time."""
-    if not schedule or schedule.get("finished"):
+    if not schedule or schedule.get("finished") or schedule.get("paused"):
         return False
     if schedule.get("start") and now < float(schedule["start"]):
         return False
@@ -277,7 +277,7 @@ class RoutineStore:
                     raise RoutineError("a routine named %r already exists" % clean["name"])
             existing = next((r for r in items if r.get("id") == clean["id"]), None)
             if existing:
-                for keep in ("created", "last_run", "last_status", "last_fired", "scheduled_runs"):
+                for keep in ("created", "last_run", "last_status", "last_fired", "scheduled_runs", "last_result", "scheduled_ui"):
                     if keep in existing:
                         clean[keep] = existing[keep]
                 if clean["schedule"] != existing.get("schedule"):
@@ -373,8 +373,27 @@ class RoutineRunner:
                 if tool == "click_text" and args.get("text") and timeout > 0:
                     if not self._wait_for_text(str(args["text"]), timeout, run):
                         raise RoutineError('step %d: "%s" never appeared on screen' % (i, args["text"]))
-                self.run_tool(tool, args, label)
+                result = self.run_tool(tool, args, label)
                 entry = {"step": i, "tool": tool, "ok": True}
+                if tool == "delegate_coding" and isinstance(result, dict) and result.get("task_id"):
+                    task_id=result["task_id"]
+                    entry["task_id"]=task_id
+                    deadline=time.monotonic()+300
+                    while True:
+                        if run.get("cancel"):
+                            self.run_tool("coding_cancel",{"task_id":task_id},label)
+                            raise RoutineError("cancelled")
+                        st=self.run_tool("coding_status",{"task_id":task_id},label).get("task",{})
+                        if st.get("status")=="completed":
+                            entry["result"]=str(st.get("result") or "Completed")[:4000];break
+                        if st.get("status") in ("failed","cancelled"):
+                            raise RoutineError(str(st.get("error") or st.get("status")))
+                        if time.monotonic()>=deadline:
+                            self.run_tool("coding_cancel",{"task_id":task_id},label)
+                            raise RoutineError("Scheduled coding task timed out")
+                        self.sleep(1)
+                elif tool in ("computer_status","list_apps","list_windows"):
+                    entry["result"]=json.dumps(result,ensure_ascii=False,default=str)[:4000]
                 if step.get("expect"):
                     if not self._wait_for_text(str(step["expect"]), max(timeout, 1.0), run):
                         raise RoutineError('step %d: expected "%s" after %s' % (i, step["expect"], tool))
@@ -389,7 +408,7 @@ class RoutineRunner:
         finally:
             run["finished"] = time.time()
             try:
-                self.store.patch(run["routine_id"], last_run=run["finished"], last_status=run["status"])
+                self.store.patch(run["routine_id"], last_run=run["finished"], last_status=run["status"], last_result=("\n".join(x.get("result","") for x in run["log"] if x.get("result")) or run.get("error")))
             except Exception:
                 pass
             run["done"].set()
@@ -428,13 +447,19 @@ class Scheduler:
         self.log = log
         self.every = every
         self.thread = None
+        self.control_lock = threading.RLock()
+        self.can_start = lambda: True
 
     def tick(self, now=None):
+        with self.control_lock:
+            return self._tick(now)
+
+    def _tick(self, now=None):
         now = now or time.time()
         fired = []
         for r in self.store.list():
             sched = r.get("schedule")
-            if not sched or sched.get("finished"):
+            if not sched or sched.get("finished") or sched.get("paused"):
                 continue
             runs = int(r.get("scheduled_runs") or 0)
             if schedule_over(sched, runs, now):
@@ -442,6 +467,8 @@ class Scheduler:
                 self.log("schedule for %s finished after %d runs" % (r.get("name"), runs))
                 continue
             if not is_due(sched, r.get("last_fired"), now):
+                continue
+            if not self.can_start():
                 continue
             self.store.patch(r["id"], last_fired=now)
             try:

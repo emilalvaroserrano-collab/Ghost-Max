@@ -5,7 +5,7 @@ OUT="$ROOT/macapp/dist"
 mkdir -p "$OUT/Max OS.app/Contents/MacOS" "$OUT/Max OS.app/Contents/Resources"
 APP="$OUT/Max OS.app"
 cp "$ROOT/macapp/Info.plist" "$APP/Contents/Info.plist"
-/usr/bin/swiftc -parse-as-library -target arm64-apple-macosx13.0 -O "$ROOT/macapp/MaxApp.swift" "$ROOT/macapp/PeekabooBridge.swift" -o "$APP/Contents/MacOS/Max"
+/usr/bin/swiftc -parse-as-library -target arm64-apple-macosx13.0 -O "$ROOT/macapp/MaxApp.swift" "$ROOT/macapp/PeekabooBridge.swift" "$ROOT/macapp/BrowserPolicy.swift" "$ROOT/macapp/BrowserPane.swift" -o "$APP/Contents/MacOS/Max"
 ICONSET="$(mktemp -d /tmp/max-icon.XXXXXX)/Max.iconset";mkdir "$ICONSET"
 for n in 16 32 128 256 512; do /usr/bin/sips -z "$n" "$n" "$ROOT/web/max-app-512.png" --out "$ICONSET/icon_${n}x${n}.png" >/dev/null; d=$((n*2)); /usr/bin/sips -z "$d" "$d" "$ROOT/web/max-app-512.png" --out "$ICONSET/icon_${n}x${n}@2x.png" >/dev/null; done
 /usr/bin/iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Max.icns"

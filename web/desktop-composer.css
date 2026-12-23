@@ -1,0 +1,33 @@
+/* One ChatGPT-style desktop prompt surface: text above, compact tools below. */
+.max-prompt-tools[hidden],.max-prompt-menu[hidden]{display:none!important}
+@media(min-width:761px) and (hover:hover){
+.composer.max-composer-unified{position:relative;overflow:visible;isolation:isolate;padding:12px 12px 9px;gap:6px;align-items:center;min-height:92px}
+.max-composer-unified #input{order:-10;flex:1 0 100%;font-size:14px;min-height:34px;padding:1px 4px 5px}
+.max-composer-unified #liveBar:not(.hidden){display:contents!important}
+.max-composer-unified #liveBar .gx-model-select{order:0;flex:0 1 auto;min-width:0;max-width:190px;width:auto;margin:0;padding:5px 9px;border:0;border-radius:8px;background:#ffffff08;color:#e7c6af;min-height:32px;font-size:12px}
+.max-composer-unified #liveBar .gx-model-select:hover{background:#ffffff12}
+.max-prompt-tools{order:-1;position:relative;flex:none}
+#maxPromptPlus,.max-composer-unified #micButton,.max-composer-unified #sendButton,.max-composer-unified #stopButton,.max-composer-unified #liveToggle{width:34px;height:34px;min-height:34px;min-width:34px;flex:0 0 34px;display:grid;place-items:center;border-radius:50%;padding:0}
+#maxPromptPlus{color:#ebcfbe;border:1px solid #e7b28d29;background:#ffffff09}
+#maxPromptPlus:hover,#maxPromptPlus[aria-expanded=true]{background:#ffffff17;border-color:#e7b28d4a}
+#maxPromptPlus svg{width:20px;height:20px}
+.max-composer-unified #sendButton{margin-left:auto;order:1}
+.max-composer-unified #sendButton:disabled{background:#c2927160;box-shadow:none;color:#eee3d5}
+.max-composer-unified #micButton{order:2;margin:0;color:#e6c8b5;background:transparent;border:1px solid #ffffff12}
+.max-composer-unified #micButton.recording{color:#ffd7c7;background:#b6564244;border-color:#db8f6680}
+.max-composer-unified #stopButton{order:3}
+.max-composer-unified #liveToggle{order:4;margin:0!important;background:#513329;border:1px solid #e2a57844;color:#f0c4ab}
+.max-composer-unified #liveToggle[data-state=on]{background:#21523c;color:#b6f4c8;border-color:#88dca980}
+.max-composer-unified #liveToggle[data-state=connecting]{background:#664521;color:#ffdb9a;border-color:#e5a764}
+.max-composer-unified #liveToggle svg{width:20px;height:20px}
+.max-prompt-menu{position:absolute;bottom:calc(100% + 9px);left:-4px;width:228px;padding:7px;border:1px solid #edb68d4a;border-radius:13px;background:#2b1b15;box-shadow:0 14px 34px #0009;z-index:120;display:flex;flex-direction:column;gap:3px}
+.max-prompt-menu-heading{padding:5px 8px 4px;color:#aa8b79;font-size:11px}
+.max-prompt-menu>button{display:flex!important;align-items:center;text-align:left;min-height:35px;width:100%;padding:7px 9px;gap:9px;border:0;border-radius:8px;background:transparent;color:#f1dace;font-size:12px}
+.max-prompt-menu>button svg{width:16px;height:16px;flex:none}
+.max-prompt-menu>button:hover,.max-prompt-menu>button:focus-visible{background:#ffffff12;outline:none}
+.max-prompt-menu>button[aria-pressed=true]{background:#24504660;color:#b8ead8}
+.max-prompt-menu>button[aria-pressed=true]::after{content:"On";font-size:10px;margin-left:auto;color:#9bdfbc}
+.max-prompt-menu>button[aria-pressed=false]::after{content:"Off";font-size:10px;margin-left:auto;color:#b5a08f}
+.max-prompt-menu>button.hidden,.max-composer-unified:has(#liveBar.hidden) .max-prompt-menu .max-live-tool{display:none!important}
+@media(max-width:900px){.max-composer-unified #liveBar .gx-model-select{max-width:145px;font-size:11px}}
+}

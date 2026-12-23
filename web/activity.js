@@ -424,6 +424,7 @@
         h("button", { class: "gx-btn", title: r.trusted ? "Ask before risky steps again" : "Run steps without approval prompts",
           onclick: () => routineAction("/api/routines/trust", { id: r.id, trusted: !r.trusted }) }, r.trusted ? "Untrust" : "Trust"),
         h("button", { class: "gx-btn", onclick: () => editRoutine(r) }, "Edit"),
+        h("button",{class:"gx-btn",onclick:async()=>{if(!confirm("Export this saved workflow as an OpenCode skill? It will not run automatically."))return;try{const result=await api("/api/routines/export-skill",{id:r.id});alert(result.name+" exported. Reload OpenCode config if needed.")}catch(e){alert(e.message)}}},"Export skill"),
         h("button", { class: "gx-btn", onclick: () => deleteRoutine(r) }, "Delete"))));
     const runs = state.runs.slice(0, 8).map((x) => h("li", { class: "gx-action gx-" + x.status },
       h("div", { class: "gx-grow" },
@@ -563,6 +564,8 @@
         h("div", { class: "gx-summary" }, f.text),
         h("div", { class: "gx-meta" }, fmtDate(f.updated), " · ", f.source || "agent",
           (f.tags || []).length ? " · " + f.tags.join(", ") : "")),
+      h("button", {class:"gx-btn",onclick:()=>{const edit=h("textarea",{rows:3,maxlength:500});edit.value=f.text;
+        body.replaceChildren(h("form",{class:"gx-form",onsubmit:async e=>{e.preventDefault();try{await api("/api/memory/edit",{id:f.id,text:edit.value});refreshMemory()}catch(ex){alert(ex.message)}}},h("h3",{},"Edit memory"),edit,h("div",{class:"gx-row"},h("button",{type:"button",class:"gx-btn",onclick:refreshMemory},"Cancel"),h("button",{type:"submit",class:"gx-btn gx-primary"},"Save correction"))));edit.focus();}},"Edit"),
       h("button", {
         class: "gx-btn",
         onclick: async () => { await api("/api/memory/forget", { id: f.id }).catch(() => {}); refreshMemory(); },

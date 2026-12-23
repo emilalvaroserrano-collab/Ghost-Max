@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Max OS - supervised Chrome tab",
+  "version": "1.0.0",
+  "description": "User-activated allowed/blocked HTTPS navigation on one selected tab; no cookies, page reading, or remote control.",
+  "minimum_chrome_version": "102",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "declarativeNetRequest"
+  ],
+  "action": {
+    "default_title": "Max — protect this tab",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

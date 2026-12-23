@@ -1,0 +1,40 @@
+{
+  "name": "max-os-project-sync",
+  "displayName": "Max OS Project Sync",
+  "description": "Explicit project pairing, shared OpenCode threads and user-selected IDE context.",
+  "version": "0.1.0",
+  "publisher": "max-os",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:maxos.pair",
+    "onCommand:maxos.open",
+    "onCommand:maxos.threads",
+    "onCommand:maxos.selection"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "maxos.pair",
+        "title": "Max OS: Pair workspace"
+      },
+      {
+        "command": "maxos.open",
+        "title": "Max OS: Open registered project"
+      },
+      {
+        "command": "maxos.threads",
+        "title": "Max OS: Browse project threads"
+      },
+      {
+        "command": "maxos.selection",
+        "title": "Max OS: Send selected editor context"
+      }
+    ]
+  }
+}

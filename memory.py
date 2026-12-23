@@ -115,6 +115,17 @@ class MemoryStore:
             self._save_long()
             return dict(fact)
 
+    def edit(self, fact_id, text):
+        text=" ".join(str(text or "").split())
+        if not text or len(text)>500:raise MemoryStoreError("Enter a memory of 1-500 characters.")
+        if SECRET_RE.search(text):raise MemoryStoreError("Max does not store passwords or keys.")
+        with self.lock:
+            for fact in self.facts:
+                if fact["id"]==fact_id:
+                    fact["text"]=text;fact["updated"]=time.time();fact["source"]="user"
+                    self._save_long();return dict(fact)
+        raise MemoryStoreError("Memory not found.")
+
     def forget(self, fact_id):
         with self.lock:
             kept = [f for f in self.facts if f["id"] != fact_id]
