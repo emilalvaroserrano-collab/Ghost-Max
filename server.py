@@ -52,6 +52,7 @@ from project_ide import ProjectIDE
 from git_workspace import GitWorkspace, GitWorkspaceError
 from max_artifacts import MaxArtifacts, ArtifactError
 import max_personalization
+from connector_auth_flow import CatalogSetup
 import safety
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -628,6 +629,7 @@ MODEL_INTEGRATIONS = ModelIntegrations(oc_request, oc_location, models_payload_c
 SKILL_IMPORTS = SkillImports(HOME, AGENT_DIR, oc_request, oc_location)
 
 APP_CONNECTORS = AppConnectors(HOME, AGENT_DIR, oc_request, oc_location, OPENCODE_BIN)
+CATALOG_SETUP = CatalogSetup(APP_CONNECTORS)
 
 def find_model_ref(provider_id, model_id):
     payload = models_payload_cached()
@@ -1168,7 +1170,7 @@ class CodingWorker:
             self.tasks[tid] = task
             self.order.append(tid)
             self._prune()
-        prompt = self._prompt_text(ws, objective, mode)
+        prompt = self._prompt_text(ws, objective, mode) + max_personalization.voice_guidance()
         try:
             self._oc("POST", "/api/session/%s/prompt" % urllib.parse.quote(session_id, safe=""),
                      {"text": prompt}, timeout=30)
@@ -1438,6 +1440,7 @@ class OperatorWorker(CodingWorker):
                 if t["cancel"]: self._interrupt(t); return
                 t["status"]="running"
             prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
+            prompt += max_personalization.voice_guidance()
             self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
             if t["cancel"]: self._interrupt(t); return
             self._run(t)
@@ -1956,6 +1959,9 @@ class Handler(BaseHTTPRequestHandler):
                     connectors=sum(1 for s in oc_request("GET",oc_location("/api/mcp"),timeout=6).get("data",[]) if isinstance(s.get("status"),dict) and s["status"].get("status")=="connected")
                 except Exception:online=False
                 return self.send_json(200,{"ok":True,"online":online,"version":service_info().get("version"),"models":models,"skills":skills,"connectors":connectors,"config":os.path.isfile(os.path.join(AGENT_DIR,"opencode.json"))})
+            if path == "/api/connector-catalog/details":
+                try:return self.send_json(200,CATALOG_SETUP.info((self.query().get("id") or [""])[0]))
+                except AppConnectorError as e:raise ApiError(400,str(e))
             if path == "/api/connector-catalog":
                 try:return self.send_json(200,APP_CONNECTORS.public_catalog())
                 except AppConnectorError as e:raise ApiError(503,str(e))
@@ -2111,9 +2117,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(404,"Unknown project tool.")
                 except (ProjectError,ProjectToolError) as e:raise ApiError(400,str(e))
             if path=="/api/personality":
-                try:v=max_personalization.save_personality(self.read_json().get("personality"))
+                try:result=max_personalization.save_preferences(self.read_json())
                 except ValueError as e:raise ApiError(400,str(e))
-                return self.send_json(200,{"ok":True,"personality":v})
+                return self.send_json(200,result)
             if path.startswith("/api/artifacts/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Open Max on the Mac to access project files.")
                 try:return self.send_json(200,{"ok":True,**ARTIFACTS.post(path,self.read_json())})
@@ -2184,6 +2190,17 @@ class Handler(BaseHTTPRequestHandler):
                     invalidate_model_integrations_cache()
                     return self.send_json(200,{"ok":True})
                 raise ApiError(404,"Unknown OpenCode setup action")
+            if path == "/api/connector-catalog/action":
+                # The internet-facing Caddy route authenticates first. Restrict this path to
+                # same-origin JSON requests and an allowlisted provider, never custom MCP URLs.
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin") != "http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):
+                    raise ApiError(403,"Open Max directly to manage connectors.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
+                body=self.read_json()
+                if body.get("action") in ("configure","authorize","reconnect","disconnect","forget") and (gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()):raise ApiError(409,"Wait for the active task to finish.")
+                try:return self.send_json(200,CATALOG_SETUP.action(body))
+                except (AppConnectorError,OSError,subprocess.TimeoutExpired) as e:raise ApiError(400,str(e) if isinstance(e,AppConnectorError) else "Connector action did not finish.")
             if path.startswith("/api/app-connectors/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to manage connectors.")
@@ -2643,7 +2660,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "sessionID is required")
         if not isinstance(text, str) or not text.strip():
             raise ApiError(400, "text is required")
-        prompt = text + chat_context(sid)
+        prompt = text + chat_context(sid) + max_personalization.voice_guidance()
         res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
                          {"text": prompt}, timeout=60)
         MEMORY.add_turn("chat", sid, "user", text)

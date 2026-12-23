@@ -30,13 +30,13 @@
 <link rel="stylesheet" href="/project-workspace.css?v=1">
 <link rel="stylesheet" href="/project-git.css?v=1">
 <link rel="stylesheet" href="/artifacts-editor.css?v=1">
-<link rel="stylesheet" href="/max-personalization.css?v=1">
+<link rel="stylesheet" href="/max-personalization.css?v=2">
 <link rel="stylesheet" href="/project-tools.css?v=1">
 <link rel="stylesheet" href="/project-images.css?v=1">
 <link rel="stylesheet" href="/project-threads.css?v=1">
 <link rel="stylesheet" href="/task-indicator.css?v=4">
 <link rel="stylesheet" href="/mobile-chrome.css?v=1">
-<link rel="stylesheet" href="/mobile-plugins.css?v=1">
+<link rel="stylesheet" href="/mobile-plugins.css?v=2">
 </head>
 <body>
   <div class="ambient ambient-a"></div>
@@ -477,7 +477,7 @@
   <nav class="bottom-nav" aria-label="Max">
     <button type="button" data-nav="home" aria-label="Home" aria-current="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 9.4 10 3.6l6.8 5.8v6.2c0 .8-.6 1.4-1.4 1.4h-3.2v-4.6H7.8V17H4.6c-.8 0-1.4-.6-1.4-1.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span>Home</span></button>
     <button type="button" data-nav="plugins" aria-label="Plugins" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4"/></svg><span>Plugins</span></button>
-    <button type="button" data-nav="menu" aria-label="Menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6.5" cy="6.5" r="1.7" fill="currentColor"/><circle cx="13.5" cy="6.5" r="1.7" fill="currentColor"/><circle cx="6.5" cy="13.5" r="1.7" fill="currentColor"/><circle cx="13.5" cy="13.5" r="1.7" fill="currentColor"/></svg><span>Menu</span></button>
+    <button type="button" data-nav="personalization" id="maxPersonalizationNav" aria-label="Personalization"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.5" fill="#211b18"/><circle cx="15" cy="12" r="2.5" fill="#211b18"/><circle cx="8" cy="18" r="2.5" fill="#211b18"/></svg><span>Personalize</span></button>
     <button type="button" data-nav="screen" aria-label="Screen share status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m0-7V8m-3 3 3-3 3 3"/></svg><span>Screen</span></button>
   </nav>
 
@@ -523,7 +523,7 @@
 <dialog id="maxGitDialog" aria-labelledby="maxGitProject"><div class="max-git-head"><strong>Git &amp; Worktrees · <span id="maxGitProject"></span></strong><button id="maxGitClose" type="button" aria-label="Close Git">×</button></div><div class="max-git-body"><div class="max-git-line"><select id="maxGitTreeSelect" aria-label="Git checkout"></select><button id="maxGitRefresh" type="button">Refresh</button><button id="maxGitReview" type="button">Code review</button></div><div id="maxGitStatus" class="max-git-status">Checking repository…</div><div class="max-git-layout"><div id="maxGitFiles" class="max-git-list"></div><div><div id="maxGitDiffTitle">Diff pane</div><pre id="maxGitDiff" class="max-git-diff">Select a changed file.</pre></div></div><h4>Commit and push</h4><div class="max-git-line"><input id="maxGitMessage" placeholder="Commit message"><button id="maxGitCommit" type="button">Commit staged</button><select id="maxGitRemote" aria-label="Push remote"></select><button id="maxGitPush" type="button">Push</button></div><h4>Worktrees</h4><div id="maxGitTrees" class="max-git-list"></div><div class="max-git-line"><input id="maxGitTreeName" placeholder="Worktree name"><input id="maxGitTreeBranch" placeholder="New branch (optional)"><button id="maxGitCreateTree" type="button">New worktree</button></div><div id="maxGitNotice" role="status" aria-live="polite"></div></div></dialog>
 <script src="/project-git.js?v=1"></script>
 <script src="/artifacts-editor.js?v=1"></script>
-<script src="/max-personalization.js?v=1"></script>
+<script src="/max-personalization.js?v=2"></script>
 <dialog id="maxProjectToolsDialog"><div class="max-project-tool-head"><strong>Project tools · <span id="maxProjectToolsName"></span></strong><button id="maxProjectToolsClose" aria-label="Close project tools">×</button></div><div class="max-project-tool-body"><h4>Integrated terminal</h4><p>Commands are entered and confirmed by you, run locally in this project's working directory. This is a non-interactive command runner, not a filesystem sandbox.</p><div class="max-project-tool-row"><input id="maxTerminalCommand" placeholder="Enter shell command" aria-label="Terminal command"><button id="maxTerminalRun" type="button">Run</button><button id="maxTerminalStop" type="button">Stop</button></div><small id="maxTerminalState">Idle</small><pre id="maxTerminalOutput">Output will appear here.</pre><h4>Pull request feedback</h4><div class="max-project-tool-row"><input id="maxPRNumber" type="number" min="1" placeholder="GitHub PR number"><button id="maxPRLoad" type="button">Load feedback</button><button id="maxPRReview" type="button" disabled>Review feedback</button></div><pre id="maxPROutput">No PR loaded.</pre><div id="maxProjectToolNotice" role="status"></div></div></dialog><dialog id="maxGoalDialog"><div class="max-project-tool-head"><strong>Editable project goal</strong><button id="maxGoalClose" aria-label="Close goal">×</button></div><div class="max-project-tool-body"><p>Saved for this project and included in the next OpenCode project task. It does not change the Gemini voice or trigger any work.</p><textarea id="maxGoalText" rows="4" maxlength="800" placeholder="What outcome are we working toward?"></textarea><label><input id="maxSlashGoalEnabled" type="checkbox" style="width:auto"> Enable /goal slash command</label><button id="maxGoalAdvanced" type="button">Open Max config.toml</button><button id="maxGoalSave" type="button">Save goal</button><div id="maxGoalNotice" role="status"></div></div></dialog>
 <script src="/project-tools.js?v=1"></script>
 <dialog id="maxImageDialog"><div class="max-image-head"><strong>Image generation</strong><button id="maxImageClose" aria-label="Close image generation">×</button></div><div class="max-image-body"><p>Generate image artifacts for this project using the configured Gemini API. Generation may consume provider quota.</p><select id="maxImageModel" aria-label="Image model"></select><textarea id="maxImagePrompt" rows="4" maxlength="3000" placeholder="Describe the image you want"></textarea><button id="maxImageGenerate" type="button">Generate image</button><div id="maxImageJobs"></div><div id="maxImageGallery" class="max-image-gallery"></div><div id="maxImageNotice" role="status"></div></div></dialog>
@@ -535,7 +535,7 @@
 <script src="/screen-record.js?v=2"></script>
 <script src="/task-indicator.js?v=3"></script>
 <dialog id="maxPluginBrowser" aria-labelledby="maxPluginTitle"><header class="max-plugin-header"><button id="maxPluginBack" type="button" aria-label="Back to Home"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7M4 12h16"/></svg></button><h2 id="maxPluginTitle">Browse connectors</h2><button id="maxPluginRefresh" type="button" aria-label="Refresh connector status"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></header><section id="maxPluginList"><label class="max-plugin-search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="maxPluginSearch" type="search" placeholder="Search connectors" aria-label="Search connectors" autocomplete="off"></label><div id="maxPluginFilters" aria-label="Connector categories"></div><p id="maxPluginNotice" role="status"></p><div id="maxPluginRows"></div></section><section id="maxPluginDetail" hidden></section></dialog>
-<script src="/mobile-plugins.js?v=2"></script>
+<script src="/mobile-plugins.js?v=3"></script>
 <script src="/voice-picker.js?v=2"></script>
 </body>
 </html>
