@@ -1,6 +1,6 @@
 """Authenticated Max catalog setup; only fixed provider MCP servers, never arbitrary commands."""
 import os, pty, re, select, subprocess, threading, time, urllib.parse, struct, termios, fcntl
-from app_connectors import CATALOG, AppConnectorError
+from app_connectors import CATALOG, AppConnectorError, refresh_catalog
 
 GOOGLE="https://www.googleapis.com/auth/"
 ACCESS={
@@ -9,6 +9,7 @@ ACCESS={
 }
 FIXED_REDIRECT="http://127.0.0.1:19876/callback"
 def options(ident):
+ if ident in CATALOG and CATALOG[ident][2]=="public":return [("public","Public tools (no account sign-in required for discovery)","")]
  return ACCESS.get(ident,[("provider","Provider-managed consent","")])
 def scope_for(ident,access):
  for k,label,scope in options(ident):
@@ -84,6 +85,7 @@ class OAuthAttempt:
 class CatalogSetup:
  def __init__(self,manager):self.manager=manager;self.lock=threading.RLock();self.attempts={}
  def validate(self,ident):
+  refresh_catalog()
   if not isinstance(ident,str) or ident not in CATALOG:raise AppConnectorError("Choose a connector from Max's catalog.")
   return "max-"+ident
  def info(self,ident):

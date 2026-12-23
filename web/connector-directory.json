@@ -232,5 +232,221 @@
     "color": "#235aa9",
     "mark": "P",
     "docs": "https://developer.paypal.com/ai-tools/mcp-server/"
+  },
+  {
+    "id": "sentry",
+    "name": "Sentry",
+    "description": "Find application errors, issues, and debugging context.",
+    "category": "Developer",
+    "color": "#6b4fcf",
+    "mark": "S",
+    "docs": "https://docs.sentry.io/ai/"
+  },
+  {
+    "id": "tavily",
+    "name": "Tavily",
+    "description": "Search, extract and research information from the web.",
+    "category": "Research",
+    "color": "#3978ee",
+    "mark": "T",
+    "docs": "https://docs.tavily.com/"
+  },
+  {
+    "id": "firecrawl",
+    "name": "Firecrawl",
+    "description": "Extract web pages, crawl sites and research sources.",
+    "category": "Research",
+    "color": "#ed712a",
+    "mark": "F",
+    "docs": "https://docs.firecrawl.dev/mcp-server/oauth"
+  },
+  {
+    "id": "perplexity",
+    "name": "Perplexity",
+    "description": "Search and research using cited web sources.",
+    "category": "Research",
+    "color": "#168a95",
+    "mark": "P",
+    "docs": "https://docs.perplexity.ai/docs/resources/changelog"
+  },
+  {
+    "id": "airtable",
+    "name": "Airtable",
+    "description": "Read and update bases, records and workflows.",
+    "category": "Data",
+    "color": "#d49e21",
+    "mark": "A",
+    "docs": "https://support.airtable.com/articles/9897799762-using-the-airtable-mcp-server"
+  },
+  {
+    "id": "zoom",
+    "name": "Zoom",
+    "description": "Access meeting and collaboration information you authorize.",
+    "category": "Communication",
+    "color": "#2477ef",
+    "mark": "Z",
+    "docs": "https://developers.zoom.us/docs/mcp/plug-ins-and-connectors/"
+  },
+  {
+    "id": "monday",
+    "name": "monday.com",
+    "description": "Manage boards, tasks and project dashboards.",
+    "category": "Productivity",
+    "color": "#ee5758",
+    "mark": "m",
+    "docs": "https://developer.monday.com/api-reference/docs/compatible-mcp-clients"
+  },
+  {
+    "id": "miro",
+    "name": "Miro",
+    "description": "Read and create interactive whiteboards.",
+    "category": "Design",
+    "color": "#c7a627",
+    "mark": "M",
+    "docs": "https://help.miro.com/hc/en-us/articles/31624733719058-What-are-MCP-Clients"
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "description": "Work with repositories, issues and merge requests.",
+    "category": "Developer",
+    "color": "#e46b2f",
+    "mark": "GL",
+    "docs": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/"
+  },
+  {
+    "id": "box",
+    "name": "Box",
+    "description": "Find and work with authorized files and folders.",
+    "category": "Productivity",
+    "color": "#176de8",
+    "mark": "box",
+    "docs": "https://developer.box.com/guides/box-mcp"
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist",
+    "description": "Create and organize tasks and projects.",
+    "category": "Productivity",
+    "color": "#d94638",
+    "mark": "✓",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "todoist-comms",
+    "name": "Todoist Comms",
+    "description": "Search and reply to team conversations.",
+    "category": "Communication",
+    "color": "#cc5243",
+    "mark": "TC",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "todoist-automations",
+    "name": "Todoist Automations",
+    "description": "Build and manage Todoist workflow automations (beta).",
+    "category": "Automation",
+    "color": "#ac5735",
+    "mark": "TA",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "deepwiki",
+    "name": "DeepWiki",
+    "description": "Explore documentation for public source repositories.",
+    "category": "Developer",
+    "color": "#6549b5",
+    "mark": "DW",
+    "docs": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+  },
+  {
+    "id": "huggingface",
+    "name": "Hugging Face",
+    "description": "Search AI models, datasets, Spaces and documentation.",
+    "category": "Developer",
+    "color": "#b58d20",
+    "mark": "HF",
+    "docs": "https://huggingface.co/docs/hub/agents-mcp"
+  },
+  {
+    "id": "exa",
+    "name": "Exa",
+    "description": "Semantic web and code search with your Exa account.",
+    "category": "Research",
+    "color": "#3558cc",
+    "mark": "E",
+    "docs": "https://exa.ai/mcp"
+  },
+  {
+    "id": "apify",
+    "name": "Apify",
+    "description": "Run authorized data extraction and automation tools.",
+    "category": "Automation",
+    "color": "#0f926b",
+    "mark": "A",
+    "docs": "https://docs.apify.com/mcp"
+  },
+  {
+    "id": "composio",
+    "name": "Composio Connect",
+    "description": "Connect supported apps through Composio with separate account consent.",
+    "category": "Automation",
+    "color": "#7357ca",
+    "mark": "C",
+    "docs": "https://docs.composio.dev/docs/composio-connect"
+  },
+  {
+    "id": "shop",
+    "name": "Shop",
+    "description": "Discover products from Shopify merchants; checkout only on request.",
+    "category": "Commerce",
+    "color": "#6547d9",
+    "mark": "S",
+    "docs": "https://shopify.dev/docs/agents/shop-mcp"
+  },
+  {
+    "id": "microsoft-learn",
+    "name": "Microsoft Learn",
+    "description": "Search official Microsoft and Azure developer documentation.",
+    "category": "Developer",
+    "color": "#377edb",
+    "mark": "MS",
+    "docs": "https://learn.microsoft.com/en-us/training/support/mcp-developer-reference"
+  },
+  {
+    "id": "aws-knowledge",
+    "name": "AWS Knowledge",
+    "description": "Search official AWS documentation and architecture guidance.",
+    "category": "Developer",
+    "color": "#db8429",
+    "mark": "AWS",
+    "docs": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/registry-sync-records.html"
+  },
+  {
+    "id": "make",
+    "name": "Make",
+    "description": "Run and manage workflows within granted Make scopes.",
+    "category": "Automation",
+    "color": "#9648ce",
+    "mark": "M",
+    "docs": "https://developers.make.com/mcp-server/connect-using-oauth"
+  },
+  {
+    "id": "elevenlabs",
+    "name": "ElevenLabs",
+    "description": "Generate audio, speech, images or video using authorized credits.",
+    "category": "Media",
+    "color": "#303030",
+    "mark": "11",
+    "docs": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server"
+  },
+  {
+    "id": "context7",
+    "name": "Context7",
+    "description": "Find current, version-specific library documentation.",
+    "category": "Developer",
+    "color": "#333147",
+    "mark": "C7",
+    "docs": "https://context7.com/docs/howto/oauth"
   }
 ]

@@ -24,6 +24,41 @@ for key,title,host in [("gmail","Gmail","gmailmcp.googleapis.com"),("drive","Goo
 # Provider-published remote MCP endpoints; no connector is enabled until chosen.
 CATALOG.update({'canva': ('Canva', 'https://api.canva.com/connect/v1/mcp', 'client', 'https://www.canva.dev/docs/apps/mcp/'), 'hubspot': ('HubSpot', 'https://mcp.hubspot.com', 'client', 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server'), 'supabase': ('Supabase', 'https://mcp.supabase.com/mcp?read_only=true', 'oauth', 'https://supabase.com/docs/guides/ai-tools/mcp'), 'neon': ('Neon', 'https://mcp.neon.tech/mcp?readonly=true', 'oauth', 'https://neon.com/docs/ai/neon-mcp-server'), 'intercom': ('Intercom', 'https://mcp.intercom.com/mcp', 'oauth', 'https://developers.intercom.com/docs/guides/mcp'), 'datadog': ('Datadog (US1)', 'https://mcp.datadoghq.com/v1/mcp', 'oauth', 'https://docs.datadoghq.com/mcp_server/setup/'), 'paypal': ('PayPal', 'https://mcp.paypal.com/http', 'oauth', 'https://developer.paypal.com/ai-tools/mcp-server/')})
 
+
+# Curated locally-maintained catalog. Loaded on demand so new verified providers
+# can be added without restarting the live voice service. Never fetched from
+# the network, never accept connector URLs from the phone on this path.
+_CATALOG_BASE=set(CATALOG)
+_CATALOG_LOCK=threading.RLock()
+def refresh_catalog():
+ path=Path(__file__).with_name("connector_extensions.json")
+ try:
+  st=path.stat()
+  if st.st_uid!=os.getuid() or st.st_mode & 0o022:return
+  data=json.loads(path.read_text(encoding="utf-8"))
+ except (OSError,ValueError):return
+ if not isinstance(data,list) or len(data)>500:return
+ verified={}
+ for x in data:
+  if not isinstance(x,dict):return
+  ident=x.get("id")
+  if not isinstance(ident,str) or not ID.fullmatch(ident) or ident in _CATALOG_BASE:return
+  if x.get("mode") not in ("oauth","client","public"):return
+  name=x.get("name");url=x.get("url");docs=x.get("docs")
+  if not all(isinstance(v,str) and 0<len(v)<1500 for v in (name,url,docs)):return
+  try:
+   for value in (url,docs):
+    u=urllib.parse.urlsplit(value)
+    if u.scheme!="https" or not u.hostname or u.username or u.password or u.port not in (None,443) or u.fragment:return
+    if u.hostname in ("localhost","127.0.0.1") or u.hostname.endswith(".local"):return
+    try:ipaddress.ip_address(u.hostname);return
+    except ValueError:pass
+  except ValueError:return
+  verified[ident]=(name,url,x["mode"],docs)
+ with _CATALOG_LOCK:
+  CATALOG.update(verified)
+refresh_catalog()
+
 class AppConnectors:
  def __init__(self,home,workspace,request,location,opencode):
   self.home=Path(home);self.workspace=Path(workspace);self.config=self.workspace/"opencode.json"
@@ -110,11 +145,13 @@ class AppConnectors:
   for item in definitions:unique[(item["source"],item["name"])]=item
   return list(unique.values())
  def public_catalog(self):
+  refresh_catalog()
   # Never include tokens, custom/imported servers, config paths or private account data.
   states=self._server_status()
   servers=self._servers(self._read_config())
   return {"ok":True,"catalog":[{"id":ident,"status":states.get("max-"+ident,"configured" if "max-"+ident in servers else "not_connected")} for ident in CATALOG]}
  def status(self):
+  refresh_catalog()
   states=self._server_status()
   cfg=self._read_config();servers=self._servers(cfg)
   catalog=[]
@@ -138,6 +175,7 @@ class AppConnectors:
   except AppConnectorError:pass
   return {"ok":True,"server":"max-github","status":self._server_status().get("max-github","pending")}
  def add(self,body):
+  refresh_catalog()
   with self.lock:
    custom=body.get("custom") is True;ident=self._slug(body.get("id",""))
    if custom:
