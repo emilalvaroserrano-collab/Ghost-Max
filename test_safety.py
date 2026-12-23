@@ -492,10 +492,14 @@ class FullStopTest(unittest.TestCase):
     def test_stop_interrupts_busy_chats_and_max(self):
         srv = self.server
         hub = srv.EventHub()
+        hub.mark_max_chat_turn("s-busy")
+        hub.mark_max_chat_turn("s-done")
         hub.broadcast({"type": "session.execution.started", "data": {"sessionID": "s-busy"}})
+        hub.broadcast({"type": "session.execution.started", "data": {"sessionID": "s-external-tui"}})
         hub.broadcast({"type": "session.execution.started", "data": {"sessionID": "s-done"}})
         hub.broadcast({"type": "session.idle", "data": {"sessionID": "s-done"}})
-        self.assertEqual(hub.busy_sessions(), ["s-busy"])
+        self.assertEqual(set(hub.busy_sessions()), {"s-busy","s-external-tui"})
+        self.assertEqual(hub.max_chat_sessions(), ["s-busy"])
         interrupted, max_calls = [], []
 
         def oc_request(method, path, body=None, timeout=60):

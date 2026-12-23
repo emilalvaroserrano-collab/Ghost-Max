@@ -804,7 +804,8 @@ class EventHub:
         self.stop_flag = False
         self.last_error = ""
         self.last_event = 0.0
-        self.busy = set()   # OpenCode sessions with a turn in progress (for the emergency stop)
+        self.busy = set()   # All active service sessions, used for safe reloads.
+        self.max_chat_turns = set()  # Only turns explicitly submitted by the Max front end.
 
     BUSY_START = ("session.execution.started",)
     BUSY_END = ("session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
@@ -821,6 +822,16 @@ class EventHub:
                 self.busy.add(sid)
             elif kind in self.BUSY_END:
                 self.busy.discard(sid)
+                self.max_chat_turns.discard(sid)
+
+    def mark_max_chat_turn(self,sid):
+        with self.lock:self.max_chat_turns.add(sid)
+
+    def clear_max_chat_turn(self,sid):
+        with self.lock:self.max_chat_turns.discard(sid)
+
+    def max_chat_sessions(self):
+        with self.lock:return list(self.max_chat_turns)
 
     def busy_sessions(self):
         with self.lock:
@@ -1536,8 +1547,10 @@ class OperatorWorker(CodingWorker):
             self._oc("POST",oc_location("/api/location/reload"),timeout=35)
             for _ in range(15):
                 if t["cancel"]:raise CodingError("Operator cancelled")
-                if set(t["plugins"]).issubset({x["id"] for x in CONNECTOR_WORKER.connected()}):break
+                known=self._oc("GET",oc_location("/api/agent"),timeout=10).get("data") or []
+                if any(isinstance(a,dict) and agent in (a.get("name"),a.get("id")) for a in known) and set(t["plugins"]).issubset({x["id"] for x in CONNECTOR_WORKER.connected()}):break
                 time.sleep(1)
+            else:raise CodingError("Native OpenCode agent registration did not become ready.")
         if t.get("plugins") and not set(t["plugins"]).issubset({x["id"] for x in CONNECTOR_WORKER.connected()}):raise CodingError("A selected connector disconnected.")
         return agent
     def _dispatch(self,t):
@@ -1832,12 +1845,13 @@ MAX_URL = os.environ.get("GHOST_MAX_URL", "http://127.0.0.1:8080").rstrip("/")
 
 
 def _interrupt_chats():
-    """Stop every OpenCode turn in progress (the model stops planning and running tools)."""
+    """Stop only Max-submitted chat turns; unrelated OpenCode TUI jobs are not ours."""
     stopped = []
-    for sid in HUB.busy_sessions():
+    for sid in HUB.max_chat_sessions():
         try:
             oc_request("POST", "/api/session/%s/interrupt" % urllib.parse.quote(sid, safe=""), {}, timeout=5)
             stopped.append(sid)
+            HUB.clear_max_chat_turn(sid)
         except Exception as e:
             log("emergency stop: could not interrupt session %s: %s" % (sid, e))
     return stopped
@@ -2992,8 +3006,14 @@ class Handler(BaseHTTPRequestHandler):
         prompt = text + chat_context(sid) + max_personalization.voice_guidance()
         view = visible_terminal.show_session(LOCATION, sid, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()),model=model)
         log("OpenCode Terminal viewer: "+view.get("state","unknown"))
-        res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
-                         {"text": prompt}, timeout=60)
+        if SAFETY.blocked_error():raise ApiError(409,SAFETY.blocked_error())
+        HUB.mark_max_chat_turn(sid)
+        try:
+            res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
+                             {"text": prompt}, timeout=60)
+        except Exception:
+            HUB.clear_max_chat_turn(sid)
+            raise
         MEMORY.add_turn("chat", sid, "user", text)
         return self.send_json(200, {"ok": True, "data": res.get("data")})
 
