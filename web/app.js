@@ -154,6 +154,7 @@
       setBusy(false);
     } else if (msg.kind === "sent") {
       state.items.push({kind:"user", text:msg.text});
+      if(msg.tool)window.MaxPluginCompose?.clear();
       fragment = null;
       if ($("input").value.trim() === msg.text) $("input").value = "";
       resizeInput();
@@ -1268,10 +1269,40 @@
   // Chat actions
   // -----------------------------------------------------------------------
 
+  let selectedToolTask=null;
+  async function runSelectedTool(text,tool) {
+    if(state.busy){toast("Wait for the current task to finish.","warn");return;}
+    const input=$("input");state.items.push({kind:"user",id:"local-"+Date.now(),text:"@"+tool.name+" "+text});
+    input.value="";resizeInput();setBusy(true);scheduleRender();scrollToBottom();
+    try{
+      const job=await api("/api/tool-task/submit",{method:"POST",body:JSON.stringify({id:tool.id,objective:text})});
+      selectedToolTask=job.id;window.MaxPluginCompose.clear();
+      const emitTask=t=>window.dispatchEvent(new CustomEvent("max:live-event",{detail:{kind:"coding",task:t}}));
+      emitTask(job);
+      while(selectedToolTask===job.id){
+        await new Promise(r=>setTimeout(r,1300));
+        const t=(await api("/api/tool-task/status?id="+encodeURIComponent(job.id))).task;emitTask(t);
+        if(!["queued","running"].includes(t.status)){
+          if(t.status==="completed"&&t.result)state.items.push({kind:"assistant",id:"tool-result-"+job.id,text:String(t.result)});
+          else if(t.error)addNotice("error",t.error);
+          break;
+        }
+      }
+    }catch(e){addNotice("error",e.message);}
+    finally{selectedToolTask=null;setBusy(false);scheduleRender();scrollToBottom();}
+  }
+
   async function sendMessage(textOverride) {
     const input = $("input");
     const text = String(textOverride !== undefined ? textOverride : input.value).trim();
     if (!text) return;
+    const attached=window.MaxPluginCompose?.selected();
+    if(attached){
+      const tool=await window.MaxPluginCompose.validate();
+      if(!tool){toast("The selected plugin is disconnected.","warn");return;}
+      if(isLive())return live.run(text,tool.id);
+      return runSelectedTool(text,tool);
+    }
     if (isLive()) return live.run(text);
     if (state.recording || state.transcribing || state.openingMic) {
       toast("Stop recording first, or send the transcribed text.", "warn");
@@ -1328,6 +1359,7 @@
   }
 
   async function stopCurrent() {
+    if(selectedToolTask){try{await api("/api/tool-task/cancel",{method:"POST",body:JSON.stringify({task_id:selectedToolTask})});}catch(e){toast(e.message,"error")}return;}
     if (isLive()) return live.end();
     if (!state.busy) return;
     try {

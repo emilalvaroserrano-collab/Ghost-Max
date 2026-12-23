@@ -476,7 +476,7 @@ window.MaxLive = (onEvent) => {
     };
   }
   syncLiveToggle();
-  async function run(text) {
+  async function run(text, tool) {
     if (opening) return;
     if (!text && stream) return mute();
     if (!text) {
@@ -491,8 +491,8 @@ window.MaxLive = (onEvent) => {
       await connect(id);
       if (id !== generation) return;
       if (text) {
-        socket.send(JSON.stringify({text}));
-        onEvent({kind:"sent",text});
+        socket.send(JSON.stringify({text,...(tool?{tool}: {})}));
+        onEvent({kind:"sent",text,tool});
       } else {
         await startMic(id);
       }

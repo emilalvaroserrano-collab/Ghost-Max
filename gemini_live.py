@@ -32,6 +32,7 @@ MEMORY = None  # memory.MemoryStore, set by server.py
 LOG = None     # server.log writer, set by server.py
 SAFETY = None  # safety.SafetyMonitor, set by server.py
 OPERATOR_WORKER = None
+CONNECTOR_WORKER = None
 CODING_WORKER = None  # server.CodingWorker, set by server.py
 def voice_stop_requested(text):
     return bool(re.match(r"^\s*(?:max[\s,]+)?wait\s+lang\b", text, re.IGNORECASE))
@@ -309,7 +310,10 @@ def parse_client_message(data):
             raise ClientMessageError("text must be a non-empty string")
         if len(text) > MAX_TEXT:
             raise ClientMessageError("text is longer than %d characters" % MAX_TEXT)
-        return {"type": "text", "text": text}
+        tool=msg.get("tool")
+        if tool is not None and (not isinstance(tool,str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",tool)):
+            raise ClientMessageError("Invalid selected tool")
+        return {"type":"text","text":text,**({"tool":tool} if tool else {})}
     if msg.get("conversationFocus") is True:
         return {"type": "conversation_focus"}
     if msg.get("end") is True:
@@ -621,7 +625,8 @@ TASKS = live_tasks.LiveTaskManager(lambda tool, args, source: mcp_ghost.run_tool
                                    on_abort=abort_task_input)
 CODING_TOOLS = frozenset({"delegate_coding", "coding_status", "coding_cancel"})
 OPERATOR_TOOLS = frozenset({"delegate_operator","operator_status","operator_cancel"})
-INLINE = OPERATOR_TOOLS | frozenset({"computer_status", "list_windows", "list_apps", "screenshot", "get_ocr", "inspect_at", "chrome_find_tabs",
+PLUGIN_TOOLS = frozenset({"list_connected_plugins","delegate_plugin","plugin_status","plugin_cancel"})
+INLINE = PLUGIN_TOOLS | OPERATOR_TOOLS | frozenset({"computer_status", "list_windows", "list_apps", "screenshot", "get_ocr", "inspect_at", "chrome_find_tabs",
                     "list_routines", "recall", "recent_conversation", "remember", "forget", "stop_schedule"}) | CODING_TOOLS
 OBSERVE = frozenset({"computer_status", "list_windows", "screenshot", "get_ocr", "inspect_at", "chrome_find_tabs"})
 CONTROL = frozenset({"task_status", "cancel_task", "modify_task", "pause_task", "resume_task"})
@@ -632,6 +637,12 @@ USER_QUIET_S = 1.2          # don't announce completions while the user is talki
 
 STEP_DECL = {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}},
              "required": ["tool"]}
+PLUGIN_DECL = [
+ {"name":"list_connected_plugins","description":"List actual connected MCP plugins with their catalog IDs. Browser Use and Computer Use are native built-ins and need no connector account.","inputSchema":{"type":"object","properties":{}}},
+ {"name":"delegate_plugin","description":"Send the user's authorized task to the selected OpenCode operator using an exact connected MCP plugin ID. No browser or desktop fallback.","inputSchema":{"type":"object","properties":{"plugin":{"type":"string"},"objective":{"type":"string"}},"required":["plugin","objective"]}},
+ {"name":"plugin_status","description":"Check actual connector task status only when the user asks or a progress update seems stale. Completion and progress are pushed automatically; do not poll in a loop.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}},
+ {"name":"plugin_cancel","description":"Cancel a connector task in this voice session.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}}
+]
 LIVE_TOOLS = [
     {"name":"delegate_operator","description":"Send a computer-use objective to the selected OpenCode operator, which uses Ghost Max real mouse and keyboard. The voice session continues. Do not run direct desktop actions.","inputSchema":{"type":"object","properties":{"objective":{"type":"string"}},"required":["objective"]}},
     {"name":"operator_status","description":"Get computer operator progress and verified tool results.","inputSchema":{"type":"object","properties":{"task_id":{"type":"string"}}}},
@@ -652,7 +663,7 @@ LIVE_TOOLS = [
 ]
 
 TASK_PROMPT = """
-You are Gemini Live, the user's voice and conversation orchestrator. For EVERY desktop, browser, native app or computer-use request, call delegate_operator with the complete user objective. The selected OpenCode model is the only computer operator. It uses the Ghost Max real mouse, keyboard, OCR and native controls. Do not directly click, type, screenshot, open a site, search Chrome, or use direct Ghost desktop tools. Never claim execution from your own narration. Call operator_status for actual task progress/results and operator_cancel immediately when the user asks to stop. Keep conversation, voice output and live screen sharing independent while the operator works. Report real evidence; distinguish a completed action from an unverified result. If the worker cannot locate a target, ask it to verify the actual website field or exact window, not guess. A user's Take Control or Stop always overrides foreground input. The real mouse is shared; keep other work independent and stop foreground input when the user takes control. Use delegate_coding only for coding work; never use it as a computer-control fallback. The user can switch operator model for the next job while your Gemini voice continues.
+You are Gemini Live, the user's voice and conversation orchestrator. For EVERY desktop, browser, native app or computer-use request, call delegate_operator with the complete user objective. The selected OpenCode model is the only computer operator. It uses the Ghost Max real mouse, keyboard, OCR and native controls. Do not directly click, type, screenshot, open a site, search Chrome, or use direct Ghost desktop tools. Never claim execution from your own narration. Call operator_status for actual task progress/results and operator_cancel immediately when the user asks to stop. Keep conversation, voice output and live screen sharing independent while the operator works. Report real evidence; distinguish a completed action from an unverified result. If the worker cannot locate a target, ask it to verify the actual website field or exact window, not guess. A user's Take Control or Stop always overrides foreground input. The real mouse is shared; keep other work independent and stop foreground input when the user takes control. For a connected app plugin explicitly selected by the user or appropriate for the task, call list_connected_plugins if its exact ID is unknown, then delegate_plugin with the ID and full user objective. Prefer an appropriate connected plugin by default, respect a requested browser route. Progress and final results arrive automatically: acknowledge delegation once, wait for the result, never repeatedly call plugin_status without a new user question, and use plugin_cancel to stop. For browser/desktop requests or the Browser Use / Computer Use presets, delegate_operator regardless of whether a connector exists; when no suitable connected plugin is available, use the actual existing signed-in browser session for an authorized website task. Do not require a connector for ordinary browser use. Prefer a connected plugin when it suits the requested task, but respect an explicit browser route. Never expose passwords or credentials in outputs. Use delegate_coding only for coding work; never use it as a computer-control fallback. The user can switch operator model for the next job while your Gemini voice continues.
 """
 
 
@@ -726,13 +737,23 @@ def task_notice(ev):
 
 def voice_tools():
     # No direct desktop fallback or raw Peekaboo calls when the separate worker is active.
+    plugins = PLUGIN_DECL if CONNECTOR_WORKER is not None else []
     if OPERATOR_WORKER is None:
-        return list(mcp_ghost.TOOLS)+[t for t in LIVE_TOOLS if t["name"] not in OPERATOR_TOOLS]
+        return list(mcp_ghost.TOOLS)+[t for t in LIVE_TOOLS if t["name"] not in OPERATOR_TOOLS]+plugins
     keep={"computer_status","recall","remember","forget","recent_conversation"} | CODING_TOOLS
-    return [t for t in mcp_ghost.TOOLS if t["name"] in keep]+[t for t in LIVE_TOOLS if t["name"] in OPERATOR_TOOLS]
+    return [t for t in mcp_ghost.TOOLS if t["name"] in keep]+[t for t in LIVE_TOOLS if t["name"] in OPERATOR_TOOLS]+plugins
 
 def tool_schemas():
     return {t["name"]: t["inputSchema"] for t in voice_tools()}
+
+def plugin_invoke(call,owner):
+    if not CONNECTOR_WORKER:raise RuntimeError("Connector worker unavailable")
+    a=call.args or {}
+    if call.name=="list_connected_plugins":out={"ok":True,"connected":CONNECTOR_WORKER.connected()}
+    elif call.name=="delegate_plugin":out=CONNECTOR_WORKER.submit(a.get("plugin"),a.get("objective"),owner)
+    elif call.name=="plugin_status":out=CONNECTOR_WORKER.status(a.get("task_id"),owner)
+    else:out=CONNECTOR_WORKER.cancel(a.get("task_id") or "all",owner)
+    return [{"type":"text","text":json.dumps(out,ensure_ascii=False)}]
 
 def operator_invoke(call,owner):
     if not OPERATOR_WORKER: raise RuntimeError("Computer operator unavailable")
@@ -981,6 +1002,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
         gate["ended"] = True
         try:
             if OPERATOR_WORKER: await asyncio.to_thread(OPERATOR_WORKER.cancel, "all", live_id)
+            if CONNECTOR_WORKER: await asyncio.to_thread(CONNECTOR_WORKER.cancel,"all",live_id)
             stopped = TASKS.cancel_owner(live_id, reason="voice session ended: " + reason)
             if stopped:
                 log("%s ended session: cancelled %s" % (live_id, ", ".join(t["id"] for t in stopped)))
@@ -1142,7 +1164,17 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 begin_turn("typed", msg["text"], decision=True, reason="typed_input")
                 if memory:
                     memory.add_turn("gemini-live", live_id, "user", msg["text"])
-                await link.send("send_realtime_input", text=msg["text"])
+                selected=msg.get("tool")
+                text=msg["text"]
+                if selected:
+                    if selected in ("browser-use","computer-use"):
+                        text="[User selected "+selected+"; delegate_operator for the actual interface. Do not use an app connector unless requested.] "+text
+                    elif CONNECTOR_WORKER and selected in {v["id"] for v in await asyncio.to_thread(CONNECTOR_WORKER.connected)}:
+                        text="[User selected connected plugin "+selected+"; call delegate_plugin with this exact ID and the user's objective.] "+text
+                    else:
+                        await emit("error",text="Selected connector is no longer connected.")
+                        continue
+                await link.send("send_realtime_input", text=text)
             elif msg["type"] == "conversation_focus":
                 if direct_conversation:
                     gate["conversation_focused"] = True
@@ -1166,6 +1198,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
     unsubscribe_safety = SAFETY.subscribe(lambda ev: loop.call_soon_threadsafe(
         task_events.put_nowait, {"type": "safety", "event": ev})) if SAFETY else (lambda: None)
     unsubscribe_operator = OPERATOR_WORKER.subscribe(lambda ev: loop.call_soon_threadsafe(task_events.put_nowait,ev) if (ev.get("task") or {}).get("owner")==live_id else None) if OPERATOR_WORKER else (lambda: None)
+    unsubscribe_plugin = CONNECTOR_WORKER.subscribe(lambda ev: loop.call_soon_threadsafe(task_events.put_nowait,ev) if (ev.get("task") or {}).get("owner")==live_id else None) if CONNECTOR_WORKER else (lambda: None)
     unsubscribe_coding = CODING_WORKER.subscribe(lambda ev: loop.call_soon_threadsafe(
         task_events.put_nowait, ev)) if CODING_WORKER else (lambda: None)
 
@@ -1212,7 +1245,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
         async def run_inline(c):
             await emit("tool", id=c.id, name=c.name, status="running", input=c.args or {})
             try:
-                content = await asyncio.to_thread(operator_invoke, c, live_id) if c.name in OPERATOR_TOOLS else await asyncio.to_thread(invoke, c)
+                content = await asyncio.to_thread(plugin_invoke,c,live_id) if c.name in PLUGIN_TOOLS else await asyncio.to_thread(operator_invoke, c, live_id) if c.name in OPERATOR_TOOLS else await asyncio.to_thread(invoke, c)
                 text = "\n".join(x["text"] for x in content if x["type"] == "text")
                 for image in (x for x in content if x["type"] == "image"):
                     await link.send("send_realtime_input", droppable=True, video=types.Blob(
@@ -1297,7 +1330,7 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                     finals.append("[Coding task %s %s] session=%s result=%s error=%s" % (
                         tid, ev["type"].split("_", 1)[1], t.get("session_id") or "?",
                         str(result)[:1200], str(err)[:400]))
-                    if t.get("kind")=="operator":
+                    if t.get("kind") in ("operator","connector"):
                         finals.append("[Operator evidence %s] %s"%(tid,json.dumps(t.get("evidence") or [])[:1000]))
                 ev = None
             if ev:
@@ -1381,9 +1414,14 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
                 await asyncio.to_thread(SAFETY.stop, reason="voice", detail="emergency stop", source="voice")
             return
         if voice_cancel_requested(norm_full) and (direct_max_addressed(norm_full) or gate["conversation_focused"] or cur["decision"] is True or TASKS.taking_control() or (OPERATOR_WORKER and OPERATOR_WORKER.busy(live_id))):
-            if OPERATOR_WORKER and OPERATOR_WORKER.busy(live_id):
-                await asyncio.to_thread(OPERATOR_WORKER.cancel, "all", live_id)
-                await decide_turn(cur, True, "voice_cancel")
+            desktop_active=OPERATOR_WORKER and OPERATOR_WORKER.busy(live_id)
+            plugin_active=CONNECTOR_WORKER and CONNECTOR_WORKER.busy(live_id)
+            if desktop_active:
+                await asyncio.to_thread(OPERATOR_WORKER.cancel,"all",live_id)
+            if plugin_active:
+                await asyncio.to_thread(CONNECTOR_WORKER.cancel,"all",live_id)
+            if desktop_active or plugin_active:
+                await decide_turn(cur,True,"voice_cancel")
                 return
             if TASKS.taking_control():
                 hit = TASKS.cancel("all", reason="cancelled by voice")
@@ -1576,10 +1614,12 @@ async def relay(ws, session, model=MODEL, screen=False, ocr=True, memory=None, l
         unsubscribe_safety()
         unsubscribe_coding()
         unsubscribe_operator()
+        unsubscribe_plugin()
         for t in list(gate_timers):
             t.cancel()
         # The control session is gone: nothing it started may keep driving the desktop.
         if OPERATOR_WORKER: await asyncio.to_thread(OPERATOR_WORKER.cancel, "all", live_id)
+        if CONNECTOR_WORKER: await asyncio.to_thread(CONNECTOR_WORKER.cancel,"all",live_id)
         stopped = TASKS.cancel_owner(live_id, reason="voice session disconnected")
         if stopped:
             log("%s disconnected: cancelled %s" % (live_id, ", ".join(t["id"] for t in stopped)))

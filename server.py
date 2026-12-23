@@ -53,6 +53,7 @@ from git_workspace import GitWorkspace, GitWorkspaceError
 from max_artifacts import MaxArtifacts, ArtifactError
 import max_personalization
 import visible_terminal
+import plugin_routing
 from connector_auth_flow import CatalogSetup
 import safety
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1554,6 +1555,97 @@ class OperatorWorker(CodingWorker):
         for t in hit: self._finish(t,"cancelled",error="cancelled by user")
         return {"ok":True,"cancelled":[self._public(t) for t in hit]}
 
+
+class ConnectorWorker(CodingWorker):
+    """One real selected-provider MCP job in the agent workspace, no desktop tools."""
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,timeout_s=900,**kwargs)
+        self.agent_ready=False
+    def connected(self):
+        from app_connectors import CATALOG,refresh_catalog
+        refresh_catalog()
+        return [{"id":x["id"],"name":CATALOG[x["id"]][0]} for x in APP_CONNECTORS.public_catalog()["catalog"] if x["status"]=="connected" and x["id"] in CATALOG]
+    def _public(self,t):
+        return dict(super()._public(t),plugin=t.get("plugin"),evidence=t.get("evidence"))
+    def busy(self,owner=None):
+        with self.lock:return any(t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) for t in self.tasks.values())
+    def status(self,task_id=None,owner=None):
+        with self.lock:
+            a=[t for t in self.tasks.values() if owner is None or t["owner"]==owner]
+            if task_id:
+                for t in a:
+                    if t["id"]==task_id:return {"ok":True,"task":self._public(t)}
+                raise CodingError("Unknown connector job")
+            return {"ok":True,"tasks":[self._public(t) for t in a[-12:]]}
+    def submit(self,plugin,objective,owner):
+        objective=str(objective or "").strip()
+        if not objective or len(objective)>4000 or not owner:raise CodingError("Task and owner are required.")
+        if SAFETY.blocked_error():raise CodingError(SAFETY.blocked_error())
+        connected={x["id"]:x["name"] for x in self.connected()}
+        if not isinstance(plugin,str) or plugin not in connected:raise CodingError("Selected connector is not connected. Connect it first.")
+        model=self._model_preference.selected()
+        if not model:raise CodingError("Select an OpenCode operator model.")
+        with self.lock:
+            tid="p"+str(next(self.counter))
+            t={"id":tid,"task_id":tid,"workspace":LOCATION,"objective":objective,"mode":"connector","kind":"connector","engine":"opencode-mcp","plugin":plugin,"session_id":None,"status":"queued","progress":[],"result":None,"error":None,"created":time.time(),"started":time.time(),"finished":None,"action_id":None,"first_progress_s":None,"elapsed_s":None,"cancel":False,"owner":owner,"model":model,"seen_ids":set(),"msg_sig":{}}
+            self.tasks[tid]=t;self.order.append(tid);self._prune()
+        self._emit({"type":"coding_started","task":self._public(t)})
+        threading.Thread(target=self._dispatch_plugin,args=(t,),daemon=True,name="plugin-"+tid).start()
+        return {"ok":True,**self._public(t)}
+    def _dispatch_plugin(self,t):
+        try:
+            from app_connectors import CATALOG,refresh_catalog
+            refresh_catalog()
+            with self.admissions:
+                plugin_routing.ensure_agents(LOCATION,CATALOG.keys())
+                name=plugin_routing.agent_name(t["plugin"])
+                known=self._oc("GET",oc_location("/api/agent"),timeout=10).get("data") or []
+                if not any(isinstance(a,dict) and name in (a.get("name"),a.get("id")) for a in known):
+                    if OPERATOR.busy() or HUB.busy_sessions() or any(x["status"] in ("queued","running") for x in CODING.status()["tasks"]):
+                        raise CodingError("Wait for other active OpenCode jobs before loading connector agents.")
+                    self._oc("POST",oc_location("/api/location/reload"),timeout=35)
+                    # A scoped reload briefly reconnects configured MCP servers.
+                    for _ in range(15):
+                        if t["cancel"]:return
+                        if CATALOG_SETUP.info(t["plugin"])["status"]=="connected":break
+                        time.sleep(1)
+                self.agent_ready=True
+            if t["cancel"]:return
+            if CATALOG_SETUP.info(t["plugin"])["status"]!="connected":raise CodingError("Connector disconnected before execution.")
+            body={"title":"Max plugin: "+t["plugin"],"agent":plugin_routing.agent_name(t["plugin"]),"location":{"directory":LOCATION},"model":{k:t["model"][k] for k in ("providerID","id","variant") if t["model"].get(k)}}
+            sid=(self._oc("POST","/api/session",body,timeout=30).get("data") or {}).get("id")
+            if not sid:raise CodingError("OpenCode did not return a connector session.")
+            with self.lock:
+                t["session_id"]=sid
+                if t["cancel"]:return
+                t["status"]="running"
+            if self._visible_viewer:
+                v=self._visible_viewer(LOCATION,sid,front=not OPERATOR.busy())
+                self._add_progress(t,{"type":"terminal_view","text":"OpenCode Terminal: "+v.get("state","unknown")})
+            if t["cancel"]:return
+            prompt="Explicit selected connector: max-"+t["plugin"]+". Use its actual MCP tools for the following user objective; no other connector, desktop or shell. Only act within the requested scope and provider consent. Verify the tool response. Objective: "+t["objective"]
+            self._oc("POST","/api/session/"+urllib.parse.quote(sid,safe="")+"/prompt",{"text":prompt},timeout=30)
+            self._run(t)
+        except Exception as e:self._finish(t,"failed",error=str(e)[:300])
+    def _finish(self,t,status,**kw):
+        if status=="completed":
+            try:t["evidence"]=plugin_routing.verified_calls(t["plugin"],self._get_messages(t["session_id"]))
+            except Exception:t["evidence"]=[]
+            if not t["evidence"]:
+                status="failed";kw["error"]="No successful tool result from selected connector. The model's text alone is not proof."
+        done=super()._finish(t,status,**kw)
+        if done and status!="completed" and t.get("session_id"):
+            try:self._oc("POST","/api/session/"+urllib.parse.quote(t["session_id"],safe="")+"/interrupt",{},timeout=5)
+            except Exception:pass
+        return done
+    def cancel(self,task_id="all",owner=None):
+        with self.lock:
+            hit=[t for t in self.tasks.values() if t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) and (task_id=="all" or t["id"]==task_id)]
+            for t in hit:t["cancel"]=True
+        for t in hit:self._finish(t,"cancelled",error="Cancelled by user")
+        return {"ok":True,"cancelled":[self._public(t) for t in hit]}
+
+
 # ---------------------------------------------------------------------------
 # Action gate, log and routines
 # ---------------------------------------------------------------------------
@@ -1635,6 +1727,8 @@ CODING = CodingWorker(hub=HUB, actions=ACTIONS, project_registry=PROJECTS, visib
 gemini_live.CODING_WORKER = CODING
 OPERATOR = OperatorWorker(hub=HUB, actions=ACTIONS, visible_viewer=visible_terminal.show_session)
 gemini_live.OPERATOR_WORKER = OPERATOR
+CONNECTOR_WORKER=ConnectorWorker(hub=HUB,actions=ACTIONS,visible_viewer=visible_terminal.show_session)
+gemini_live.CONNECTOR_WORKER=CONNECTOR_WORKER
 
 
 MAX_URL = os.environ.get("GHOST_MAX_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -1672,6 +1766,7 @@ def _stop_workers(event):
            "routines": RUNNER.cancel_all(),
            "approvals_denied": len(ACTIONS.deny_pending(by="emergency stop"))}
     OPERATOR.cancel()
+    CONNECTOR_WORKER.cancel()
     slow = {"chats": _interrupt_chats, "max": _stop_max, "project_coding": lambda: CODING.cancel("all"), "project_terminal": PROJECT_TOOLS.stop_all}
     results = {}
     threads = [threading.Thread(target=lambda k=k, fn=fn: results.__setitem__(k, fn()), daemon=True)
@@ -2033,6 +2128,11 @@ class Handler(BaseHTTPRequestHandler):
                     connectors=sum(1 for s in oc_request("GET",oc_location("/api/mcp"),timeout=6).get("data",[]) if isinstance(s.get("status"),dict) and s["status"].get("status")=="connected")
                 except Exception:online=False
                 return self.send_json(200,{"ok":True,"online":online,"version":service_info().get("version"),"models":models,"skills":skills,"connectors":connectors,"config":os.path.isfile(os.path.join(AGENT_DIR,"opencode.json"))})
+            if path == "/api/tool-task/status":
+                tid=(self.query().get("id") or [""])[0]
+                try:
+                    return self.send_json(200,(OPERATOR if tid.startswith("o") else CONNECTOR_WORKER).status(tid,owner="composer"))
+                except CodingError as e:raise ApiError(404,str(e))
             if path == "/api/connector-catalog/details":
                 try:return self.send_json(200,CATALOG_SETUP.info((self.query().get("id") or [""])[0]))
                 except AppConnectorError as e:raise ApiError(400,str(e))
@@ -2267,6 +2367,23 @@ class Handler(BaseHTTPRequestHandler):
                     invalidate_model_integrations_cache()
                     return self.send_json(200,{"ok":True})
                 raise ApiError(404,"Unknown OpenCode setup action")
+            if path in ("/api/tool-task/submit","/api/tool-task/cancel"):
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin")!="http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):raise ApiError(403,"Open Max directly to use tools.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
+                body=self.read_json()
+                try:
+                    if path.endswith("/cancel"):
+                        tid=str(body.get("task_id") or "")
+                        if not re.fullmatch(r"[op][0-9]+",tid):raise CodingError("Invalid task ID")
+                        return self.send_json(200,(OPERATOR if tid.startswith("o") else CONNECTOR_WORKER).cancel(tid,owner="composer"))
+                    ident=body.get("id");objective=body.get("objective")
+                    if not isinstance(ident,str):raise CodingError("Choose a tool.")
+                    if ident in plugin_routing.BUILTINS:
+                        prefix="Use the actual browser interface and existing signed-in website account if applicable. " if ident=="browser-use" else "Use actual desktop interaction. "
+                        return self.send_json(200,OPERATOR.submit(prefix+str(objective or ""),"composer"))
+                    return self.send_json(200,CONNECTOR_WORKER.submit(ident,objective,"composer"))
+                except (CodingError,AppConnectorError) as e:raise ApiError(400,str(e))
             if path == "/api/connector-catalog/action":
                 # The internet-facing Caddy route authenticates first. Restrict this path to
                 # same-origin JSON requests and an allowlisted provider, never custom MCP URLs.
