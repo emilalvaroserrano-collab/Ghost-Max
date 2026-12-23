@@ -11,6 +11,7 @@ framing is also accepted for compatibility).
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import tempfile
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HOME = os.path.expanduser("~")
@@ -1165,7 +1167,11 @@ def run_tool(name, args, source="agent"):
     tool = TOOLS_BY_NAME.get(name)
     if not tool:
         raise ToolError("unknown tool: " + name)
-    args = args or {}
+    args = dict(args or {})
+    if name == "peekaboo_click_ui":
+        import peekaboo_bridge as pb
+        found=pb.target_info(args["job"],args["target"])
+        args["verified_label"]=found["app"]+": "+found["label"]
     be = backend()
     try:
         rec = be.begin(name, args, source)
@@ -1707,7 +1713,118 @@ def t_install_chrome_extension(args):
     return install_from_store(ext_id)
 
 
+
+# Native Chrome tab inventory through the browser's own Apple Events interface.
+# Never execute arbitrary JavaScript or return unrelated tab information to a model.
+_CHROME_TAB_INVENTORY = """
+function run() {
+  const app=Application("Google Chrome");
+  if(!app.running())return JSON.stringify({running:false,tabs:[]});
+  const out=[];
+  for(const win of app.windows()){
+    const tabs=win.tabs(), active=win.activeTabIndex();
+    for(let i=0;i<tabs.length;i++){
+      const t=tabs[i];
+      out.push({window_id:String(win.id()),tab_id:String(t.id()),index:i+1,
+                active:i+1===active,title:String(t.title()||""),url:String(t.url()||"")});
+    }
+  }
+  return JSON.stringify({running:true,tabs:out});
+}"""
+_CHROME_TAB_ACTION = """
+function run(argv) {
+  const x=JSON.parse(argv[0]), app=Application("Google Chrome");
+  if(!app.running())return JSON.stringify({ok:false,error:"Chrome is not running"});
+  for (const w of app.windows()) {
+    if (String(w.id())!==x.window_id)continue;
+    const tabs=w.tabs();
+    for (let i=0;i<tabs.length;i++) {
+      const t=tabs[i];
+      if(String(t.id())!==x.tab_id)continue;
+      if(String(t.url()||"")!==x.url || String(t.title()||"")!==x.title)
+        return JSON.stringify({ok:false,error:"Tab changed; search again"});
+      if(x.action==="close") { t.close(); return JSON.stringify({ok:true}); }
+      w.activeTabIndex=i+1;
+      w.index=1;
+      app.activate();
+      return JSON.stringify({ok:true});
+    }
+  }
+  return JSON.stringify({ok:false,error:"Tab is no longer present; search again"});
+}"""
+
+def _chrome_script(script, payload=None):
+    cmd=["/usr/bin/osascript","-l","JavaScript","-e",script]
+    if payload is not None:
+        cmd += ["--",json.dumps(payload,ensure_ascii=False)]
+    try:
+        r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=8,check=False)
+    except subprocess.TimeoutExpired:
+        raise ToolError("Chrome tab access timed out. Check macOS Automation permission; do not guess a tab.")
+    if r.returncode:
+        # Do not expose AppleScript's raw output; it can include page contents.
+        raise ToolError("Chrome tab access unavailable. Check macOS Automation permission; do not guess a tab.")
+    try:return json.loads(r.stdout)
+    except (ValueError,TypeError):raise ToolError("Invalid Chrome tab response")
+
+def _chrome_identity(row):
+    return hashlib.sha256(json.dumps([str(row.get("window_id")),str(row.get("tab_id")),row.get("url",""),row.get("title","")],ensure_ascii=False).encode()).hexdigest()
+
+def _chrome_host(row):
+    try:return (urllib.parse.urlsplit(row.get("url","")).hostname or "").lower()
+    except (TypeError,ValueError):return ""
+
+def _chrome_protected(row):
+    host=_chrome_host(row)
+    try:scheme=urllib.parse.urlsplit(row.get("url","")).scheme
+    except ValueError:return True
+    # Never operate on the Max control page, local service, authentication,
+    # browser settings or a tunnel that could be the Max operator itself.
+    return (scheme not in ("http","https") or not host or host in
+            {"localhost","127.0.0.1","::1","max.cloudgpu.space","max.cloudgpu.site"} or
+            host.endswith((".ngrok-free.dev",".ngrok-free.app",".trycloudflare.com",".ts.net")))
+
+def t_chrome_find_tabs(args):
+    query=str_arg(args,"query","").strip().casefold()
+    if len(query)<2 or len(query)>200:
+        raise ToolError("Provide a targeted website/domain or tab title (e.g. youtube.com).")
+    result=_chrome_script(_CHROME_TAB_INVENTORY)
+    rows=[]
+    for t in result.get("tabs",[]):
+        host=_chrome_host(t);title=str(t.get("title",""))
+        if query not in host.casefold() and query not in title.casefold():continue
+        rows.append({"window_id":str(t["window_id"]),"tab_id":str(t["tab_id"]),"tab_token":_chrome_identity(t),
+                     "title":title[:160],"host":host,"active":bool(t.get("active")),"protected":_chrome_protected(t)})
+    return {"ok":True,"running":bool(result.get("running")),"match_count":len(rows),"matches":rows[:25],
+            "note":"Search covers all Chrome windows, including inactive tabs. No audio-playing status is available. Do not close a protected or ambiguous tab."}
+
+def _chrome_exact_action(args,action):
+    wid=str_arg(args,"window_id","");tid=str_arg(args,"tab_id","");token=str_arg(args,"tab_token","")
+    if not wid or not tid or not re.fullmatch(r"[0-9a-f]{64}",token):
+        raise ToolError("Run chrome_find_tabs first and use its exact window_id, tab_id and tab_token.")
+    snap=_chrome_script(_CHROME_TAB_INVENTORY)
+    row=next((t for t in snap.get("tabs",[]) if str(t.get("window_id"))==wid and str(t.get("tab_id"))==tid),None)
+    if not row or _chrome_identity(row)!=token:raise ToolError("Tab changed or disappeared; search again. No action taken.")
+    if _chrome_protected(row):raise ToolError("Max, local, authentication and other protected browser tabs cannot be acted on.")
+    halted=_stopped_error()
+    if halted:raise halted
+    result=_chrome_script(_CHROME_TAB_ACTION,{**row,"action":action})
+    if not result.get("ok"):raise ToolError(result.get("error","Chrome refused the tab action"))
+    after=_chrome_script(_CHROME_TAB_INVENTORY).get("tabs",[])
+    current=next((t for t in after if str(t.get("tab_id"))==tid),None)
+    verified=(current is None) if action=="close" else bool(current and current.get("active"))
+    if not verified:raise ToolError("Could not verify the requested Chrome tab action; do not claim completion.")
+    return {"ok":True,"action":action,"tab_id":tid,"host":_chrome_host(row),"verified":True}
+
+def t_chrome_focus_tab(args):return _chrome_exact_action(args,"focus")
+def t_chrome_close_tab(args):return _chrome_exact_action(args,"close")
+
+_CHROME_TAB_ARGS={"type":"object","properties":{"window_id":{"type":"string"},"tab_id":{"type":"string"},"tab_token":{"type":"string"}},"required":["window_id","tab_id","tab_token"],"additionalProperties":False}
 CHROME_TOOLS = [
+    {"name":"chrome_find_tabs","description":"Search every open Chrome window for a website/domain or tab-title query, including inactive tabs. Call first when user wants a particular browser tab, e.g. YouTube. Returns matching tab IDs and safe identity tokens only; not screenshots or unrelated tabs. If there is exactly one match, do not ask the user to point at it.",
+     "inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Target domain or tab title, e.g. youtube.com"}},"required":["query"],"additionalProperties":False},"handler":t_chrome_find_tabs},
+    {"name":"chrome_focus_tab","description":"Focus precisely the matching Chrome tab returned by chrome_find_tabs. Pass its exact IDs and token. Never guess indices or select protected tabs. Verifies active tab after action.","inputSchema":_CHROME_TAB_ARGS,"handler":t_chrome_focus_tab},
+    {"name":"chrome_close_tab","description":"Close one exact Chrome tab, only when the user explicitly asked to close it. First search with chrome_find_tabs, and if a unique intended match use its IDs and token. Multiple matches require disambiguation. Refuses stale/protected targets and verifies tab disappeared.","inputSchema":_CHROME_TAB_ARGS,"handler":t_chrome_close_tab},
     {
         "name": "install_chrome_extension",
         "description": (
@@ -1730,6 +1847,26 @@ CHROME_TOOLS = [
 ]
 TOOLS.extend(CHROME_TOOLS)
 TOOLS_BY_NAME.update({t["name"]: t for t in CHROME_TOOLS})
+
+def t_peekaboo_find_ui(args):
+    import peekaboo_bridge as pb
+    return pb.find(args["job"],args["app"],args["query"],args.get("window_id"))
+
+def t_peekaboo_click_ui(args):
+    import peekaboo_bridge as pb
+    def check():
+        state=safety_state(timeout=1.5)
+        if not state or state.get("stopped") is not False:
+            raise ToolError("Native input safety state unavailable or stopped")
+    return pb.click(args["job"],args["target"],check)
+
+PEEKABOO_TOOLS=[
+    {"name":"peekaboo_find_ui","description":"Search the named app's accessibility tree across its open windows (including inactive browser tabs), returning matching actionable elements and exact target tokens. Narrow the query if ambiguous. No UI mutation.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"app":{"type":"string"},"query":{"type":"string"},"window_id":{"type":"string"}},"required":["job","app","query"],"additionalProperties":False},"handler":t_peekaboo_find_ui},
+    {"name":"peekaboo_click_ui","description":"Click one unique freshly located native accessibility element via Max's Peekaboo bridge. Ghost approval, stop and focus safety apply. Never guess targets; re-observe after action.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"target":{"type":"string"}},"required":["job","target"],"additionalProperties":False},"handler":t_peekaboo_click_ui},
+]
+TOOLS.extend(PEEKABOO_TOOLS)
+TOOLS_BY_NAME.update({t["name"]:t for t in PEEKABOO_TOOLS})
+
 
 
 # ---------------------------------------------------------------------------

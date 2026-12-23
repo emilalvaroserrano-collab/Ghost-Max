@@ -1028,7 +1028,7 @@ class CodingWorker:
             "result": t["result"], "error": t["error"],
             "created": t["created"], "started": t["started"], "finished": t["finished"],
             "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
-            "reason": t.get("reason"), "model": t.get("model"),
+            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "evidence": t.get("evidence"),
         }
 
     def _prune(self):
@@ -1398,6 +1398,80 @@ class CodingWorker:
             return "\n".join(lines)
 
 
+class OperatorWorker(CodingWorker):
+    """Voice-owned worker: pinned OpenCode model; only lease-scoped Peekaboo tools."""
+    def submit(self, objective, owner):
+        import peekaboo_bridge as pb
+        objective=str(objective or "").strip()
+        if not owner or not objective or len(objective)>4000: raise CodingError("objective and voice owner required")
+        if SAFETY.blocked_error(): raise CodingError(SAFETY.blocked_error())
+        model=self._model_preference.selected()
+        if not model: raise CodingError("No OpenCode operator model selected")
+        with self.lock:
+            if self.busy(): raise CodingError("A computer operator job is already running")
+            tid="o%d"%next(self.counter)
+            task={"id":tid,"task_id":tid,"workspace":LOCATION,"objective":objective,"mode":"computer-use",
+                  "session_id":None,"status":"queued","progress":[],"result":None,"error":None,
+                  "created":time.time(),"started":time.time(),"finished":None,"action_id":None,
+                  "first_progress_s":None,"elapsed_s":None,"cancel":False,"source":"gemini-live",
+                  "owner":owner,"kind":"operator","model":model,"seen_ids":set(),"msg_sig":{},
+                  "lease":pb.create_lease(self.timeout_s+60)}
+            self.tasks[tid]=task; self.order.append(tid); self._prune()
+        self._emit({"type":"coding_started","task":self._public(task)})
+        threading.Thread(target=self._dispatch,args=(task,),name="operator-"+tid,daemon=True).start()
+        return {"ok":True,**self._public(task)}
+    def busy(self,owner=None):
+        with self.lock: return any(t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) for t in self.tasks.values())
+    def _interrupt(self,t):
+        if t.get("session_id"):
+            try: self._oc("POST","/api/session/%s/interrupt"%urllib.parse.quote(t["session_id"],safe=""),{},timeout=5)
+            except Exception: pass
+    def _dispatch(self,t):
+        try:
+            model=t["model"]
+            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":"max-computer-worker",
+                  "location":{"directory":LOCATION},"model":{k:model[k] for k in ("providerID","id","variant") if model.get(k)}},timeout=30)
+            sid=(res.get("data") or {}).get("id")
+            if not sid: raise CodingError("No worker session")
+            with self.lock:
+                t["session_id"]=sid
+                if t["cancel"]: self._interrupt(t); return
+                t["status"]="running"
+            prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only the official max-peekaboo MCP tools with the job lease in every call. List windows, observe exact app+window, verify field, perform requested action and re-observe. Never use legacy Ghost tools, shell, or arbitrary file operations. Report actual evidence."
+            self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
+            if t["cancel"]: self._interrupt(t); return
+            self._run(t)
+        except Exception as e:
+            self._finish(t,"failed",error="Operator worker failed: "+str(e)[:300])
+            self._interrupt(t)
+    def _finish(self,t,status,**kw):
+        import peekaboo_bridge as pb
+        try: evidence=pb.lease(t.get("lease")).get("evidence",[])
+        except Exception: evidence=[]
+        t["evidence"]=evidence
+        pb.revoke(t.get("lease"))
+        if status=="completed" and not any(e.get("kind")=="official-peekaboo" for e in evidence):
+            status="failed"
+            kw["error"]="OpenCode returned text without any official Peekaboo tool evidence."
+        done=super()._finish(t,status,**kw)
+        if status!="completed" and done: self._interrupt(t)
+        return done
+    def status(self,task_id=None,owner=None):
+        with self.lock:
+            items=[t for t in self.tasks.values() if owner is None or t["owner"]==owner]
+            if task_id:
+                matches=[t for t in items if t["id"]==task_id]
+                if not matches: raise CodingError("Unknown operator task")
+                return {"ok":True,"task":self._public(matches[0])}
+            return {"ok":True,"tasks":[self._public(t) for t in items[-12:]]}
+    def cancel(self,task_id="all",owner=None):
+        import peekaboo_bridge as pb
+        with self.lock:
+            hit=[t for t in self.tasks.values() if t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) and (task_id=="all" or t["id"]==task_id)]
+            for t in hit: t["cancel"]=True; pb.revoke(t.get("lease"))
+        for t in hit: self._finish(t,"cancelled",error="cancelled by user")
+        return {"ok":True,"cancelled":[self._public(t) for t in hit]}
+
 # ---------------------------------------------------------------------------
 # Action gate, log and routines
 # ---------------------------------------------------------------------------
@@ -1477,6 +1551,8 @@ PROJECT_GIT = GitWorkspace(PROJECTS.root)
 ARTIFACTS = MaxArtifacts(PROJECTS.root,os.path.join(DATA_DIR,"max-artifacts"))
 CODING = CodingWorker(hub=HUB, actions=ACTIONS, project_registry=PROJECTS)
 gemini_live.CODING_WORKER = CODING
+OPERATOR = OperatorWorker(hub=HUB, actions=ACTIONS)
+gemini_live.OPERATOR_WORKER = OPERATOR
 
 
 MAX_URL = os.environ.get("GHOST_MAX_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -1513,6 +1589,7 @@ def _stop_workers(event):
     out = {"tasks": [t["id"] for t in gemini_live.TASKS.cancel("all", reason=why)],
            "routines": RUNNER.cancel_all(),
            "approvals_denied": len(ACTIONS.deny_pending(by="emergency stop"))}
+    OPERATOR.cancel()
     slow = {"chats": _interrupt_chats, "max": _stop_max, "project_coding": lambda: CODING.cancel("all"), "project_terminal": PROJECT_TOOLS.stop_all}
     results = {}
     threads = [threading.Thread(target=lambda k=k, fn=fn: results.__setitem__(k, fn()), daemon=True)
@@ -1532,6 +1609,9 @@ def _stop_workers(event):
 
 
 SAFETY.add_stop_handler(_stop_workers)
+SAFETY.add_busy_check(OPERATOR.busy)
+import control_hold
+SAFETY.add_takeover_check(control_hold.foreground_active)
 SAFETY.add_busy_check(gemini_live.TASKS.busy)
 SAFETY.add_busy_check(lambda:any(t["status"] in ("queued","running") for t in CODING.status().get("tasks",[])))
 SAFETY.add_busy_check(lambda: any(r.get("status") == "running" for r in RUNNER.recent()))
@@ -1904,6 +1984,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live/tasks":
                 return self.send_json(200, {"ok": True, "tasks": gemini_live.TASKS.status(),
                                             "desktop_busy": desktop_lock.LOCK.busy()})
+            if path == "/api/operator/tasks":
+                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Operator diagnostics are local-only.")
+                return self.send_json(200,OPERATOR.status())
             if path == "/api/coding/status":
                 q = self.query()
                 tid = (q.get("task_id") or [None])[0]
@@ -2172,6 +2255,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(st, ok=True))
             if path.startswith("/api/live/tasks"):
                 return self.api_live_tasks(path)
+            if path == "/api/operator/tasks/submit":
+                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Operator diagnostics are local-only.")
+                body=self.read_json()
+                try:return self.send_json(200,OPERATOR.submit(body.get("objective"),"local-operator"))
+                except CodingError as e:raise ApiError(400,str(e))
             if path == "/api/coding/submit":
                 body = self.read_json()
                 try:
