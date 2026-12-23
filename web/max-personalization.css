@@ -42,3 +42,6 @@ body[data-max-theme]:not([data-max-theme="amber"]) .new-chat{background:var(--pa
 @keyframes max-pet-idle{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-4px) scaleY(1.035)}}
 @media(prefers-reduced-motion:reduce){#maxPersonalizationPet .max-pet-body{animation:none!important}}
 @media(max-width:760px){#maxPersonalizationPet{right:13px;bottom:150px;width:36px;height:36px}.max-personalization-dialog{padding:14px}.max-personalization-row{grid-template-columns:minmax(90px,.7fr) minmax(130px,1fr)}}
+
+.max-personalization-prompt{grid-template-columns:1fr}.max-personalization-prompt textarea{width:100%;box-sizing:border-box;min-height:100px;resize:vertical;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg-2);color:var(--text);padding:10px;font:inherit;font-size:16px;line-height:1.45}.max-personalization-prompt textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+@media(max-width:760px){.max-personalization-prompt{grid-template-columns:1fr}}

@@ -155,6 +155,32 @@ class SkillImports:
         finally:
             if stage.exists():shutil.rmtree(stage)
 
+    def public_skills(self):
+        """Expose discovered skill names and Max-owned skill metadata, never private paths."""
+        visible=self._catalog()
+        rows={}
+        for ident in visible:
+            if isinstance(ident,str) and 0<len(ident)<=120 and "/" not in ident and "\\" not in ident:
+                rows[ident]={"name":ident,"source":"OpenCode","visible":True}
+        if self.root.is_dir() and not self.root.is_symlink():
+            for folder in self.root.iterdir():
+                ident=folder.name
+                if not ID.fullmatch(ident) or folder.is_symlink() or not folder.is_dir():continue
+                manifest=folder/"SKILL.md"
+                if not manifest.is_file() or manifest.is_symlink():continue
+                rows[ident]={"name":ident,"source":"Max workspace","visible":ident in visible}
+        return {"ok":True,"skills":sorted(rows.values(),key=lambda x:(x["source"]!="Max workspace",x["name"]))}
+
+    def create_skill(self,body):
+        if not isinstance(body,dict) or body.get("confirmed") is not True:
+            raise SkillImportError("Confirm creating the skill.")
+        name=body.get("name");desc=body.get("description");instructions=body.get("instructions")
+        if not isinstance(name,str) or not ID.fullmatch(name):raise SkillImportError("Use a lowercase kebab-case skill name (1–64 characters).")
+        if not isinstance(desc,str) or not desc.strip() or len(desc)>240 or any(ord(c)<32 for c in desc):raise SkillImportError("Enter a one-line description (up to 240 characters).")
+        if not isinstance(instructions,str) or not instructions.strip() or len(instructions)>20000 or "\x00" in instructions:raise SkillImportError("Enter skill instructions (up to 20,000 characters).")
+        text="---\nname: "+name+"\ndescription: "+json.dumps(desc.strip(),ensure_ascii=False)+"\n---\n\n# "+name+"\n\n"+instructions.strip()+"\n\nUse this workflow only when relevant to the user's request. Preserve Max's core safety, tool permissions, approval and Stop controls.\n"
+        return self.upload(text)
+
     def import_one(self,key):
         with self.lock:
             found=self._scan().get(key)
@@ -163,7 +189,9 @@ class SkillImports:
             ident=source.name;dest=self._destination(ident)
             self._register_root()
             self._copy_bundle(base,source,dest)
-            return {"ok":True,"name":ident,"visible":ident in self._catalog()}
+            try:visible=ident in self._catalog()
+            except SkillImportError:visible=False
+            return {"ok":True,"name":ident,"visible":visible}
 
     def upload(self,content):
         if not isinstance(content,str) or not content.strip():raise SkillImportError("Select a SKILL.md file.")
@@ -178,4 +206,6 @@ class SkillImports:
                 stage.rename(dest)
             finally:
                 if stage.exists():shutil.rmtree(stage)
-            return {"ok":True,"name":ident,"visible":ident in self._catalog()}
+            try:visible=ident in self._catalog()
+            except SkillImportError:visible=False
+            return {"ok":True,"name":ident,"visible":visible}

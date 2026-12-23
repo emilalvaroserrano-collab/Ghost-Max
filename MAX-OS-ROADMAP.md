@@ -91,3 +91,16 @@ The following components are now integrated in the local Max runtime and source.
 | Sidebar plans/sources | Project task summaries and worker progress available; structured plan/source panels remain to be completed. |
 
 Remaining critical gate: macOS Accessibility and Screen Recording grants for the actual Peekaboo worker. The read-only bridge answers, but the complete OpenCode → Peekaboo tool flow is not yet deployed/end-to-end. Do not label the whole roadmap fully shipped.
+
+
+## v1.1.3 operator and native UI update (2026-12-23)
+- Native Back navigation, edge-to-edge layout, Google Home and optional HTTPS-wide browsing, blocked sites still win. Desktop and compact composer slots verified. Phone QR points at the configured custom Cloudflare gateway; no credentials are encoded.
+- Official Peekaboo MCP 4.9.12 registered as a dedicated OpenCode connector, with 17 scoped tools. The selected Max Computer Use 1 High model actually returned a permission tool result in the standalone test. The running voice path now delegates to the pinned operator instead of exposing legacy direct desktop tools. Guard refuses missing/expired task leases, uncertain targets, and stopped state. Tool results must be re-observed before claiming action success.
+- Take Control separates foreground input ownership from background work; global emergency Stop remains. The first running-worker test was cancelled by user mouse takeover; subsequent foreground ownership fix compiled and passed isolated tests. Full post-fix end-to-end voice action remains pending explicit user Resume and live retest.
+- ChatGPT and Claude account status refresh verified. GitHub local official OAuth connector is configured but needs user authorization.
+- macOS companion DMG v1.1.3 is ad-hoc signed, not notarized; requires the existing Max backend, OpenCode and official Peekaboo CLI. qrencode is optional for QR image generation. Do not change macOS lock/sleep settings or TCC grants during installation.
+
+## v1.1.4 — Ghost Max real cursor operator
+- The user chose Ghost Max native desktop controls instead of Peekaboo. The selected OpenCode model remains the operator; Gemini is voice/orchestration only. Optional Peekaboo connector disabled; no fallback to direct Gemini desktop tools.
+- New dedicated job-scoped Ghost Max tool schemas wrap actual desktop actions with existing approval, focus, Stop and Take Control guards. Mutating inputs require current target-app observations; documents use progressive typing.
+- An actual running backend worker using maxos/max-computer-use-1#high completed ghost_task_computer_status and returned real cursor/accessibility readiness. Expanded user benchmark/voice-action acceptance is pending. Physical foreground input cannot run concurrently with the user's pointer; Take Control stops foreground input, without claiming independent background UI.

@@ -54,7 +54,7 @@
   const svg = '<svg viewBox="0 0 56 56" aria-hidden="true" focusable="false"><g class="max-pet-body"><path class="max-pet-tail" d="M39 36q15 3 6 10q-6 3-10-4" fill="#d18a56" stroke="#754526" stroke-width="1.5"/><path d="M14 36q0-12 14-12t14 12q0 13-14 13t-14-13" fill="#e9ae7a"/><path class="max-pet-ears" d="M14 23 11 7 25 15 31 15 45 7 42 23" fill="#d18a56" stroke="#754526" stroke-width="1.5"/><path d="M11 25q0-13 17-13t17 13q0 15-17 15T11 25" fill="#e9ae7a"/><path d="M14 31q14 18 28 0q-14-10-28 0" fill="#fff2df"/><circle cx="21" cy="25" r="2" fill="#2e2019"/><circle cx="35" cy="25" r="2" fill="#2e2019"/><path d="m25 31 6 0-3 3z" fill="#38241d"/></g></svg>';
   function mount() {
     if(document.querySelector('#maxPersonalizationDialog'))return;
-    let current=load(), personality='friendly', selection='friendly', serverReady=false;
+    let current=load(), personality='friendly', selection='friendly', customPrompt='', serverReady=false, promptReady=false;
     const dialog=document.createElement('dialog');dialog.id='maxPersonalizationDialog';dialog.className='max-personalization-dialog';dialog.setAttribute('aria-labelledby','maxPersonalizationTitle');
     const header=document.createElement('header');header.append(text('h2','Personalization',{id:'maxPersonalizationTitle'}));
     const close=text('button','×',{type:'button','aria-label':'Close personalization'});close.className='max-personalization-close';header.append(close);
@@ -65,6 +65,8 @@
       return control;
     }
     const personalitySelect=row('Personality',select('maxPersonality',[['friendly','Friendly'],['pragmatic','Pragmatic']]),'Saved on Max; takes effect in the next voice session.');
+    const promptInput=document.createElement('textarea');promptInput.id='maxCustomPrompt';promptInput.rows=5;promptInput.maxLength=4000;promptInput.placeholder='Preferred language, communication style, or workflow preferences…';
+    row('Custom instructions',promptInput,'Optional system prompt supplement. Cannot override permissions, safety or tool routing. Applies next voice session.');promptInput.parentElement.classList.add('max-personalization-prompt');
     const theme=row('Theme',select('maxTheme',[['amber','Amber (default)'],['midnight','Midnight'],['graphite','Graphite'],['light','Light']]));
     const c1=document.createElement('input');c1.type='color';c1.id='maxAccentColor';
     const accent=row('Accent color',c1,'Custom interactive colors; reset restores the theme accent.');
@@ -97,31 +99,34 @@
     personalitySelect.addEventListener('change',()=>{saved=false;selection=personalitySelect.value;});
     reset.addEventListener('click',()=>{saved=false;current={...defaults};populate(current);apply(current);status.textContent='Appearance reset. Save to keep it.';});
     async function fetchPersonality() {
-      serverReady=false;personalitySelect.disabled=true;
+      serverReady=false;promptReady=false;personalitySelect.disabled=true;promptInput.disabled=true;
       try {
         const res=await fetch('/api/personality',{cache:'no-store'});const j=await res.json();
         if(!res.ok||!['friendly','pragmatic'].includes(j.personality))throw Error('Unavailable');
-        personality=selection=j.personality;personalitySelect.value=selection;serverReady=true;personalitySelect.disabled=false;
+        personality=selection=j.personality;customPrompt=typeof j.custom_prompt==='string'?j.custom_prompt:'';personalitySelect.value=selection;promptInput.value=customPrompt;serverReady=true;personalitySelect.disabled=false;promptReady=typeof j.custom_prompt==='string';promptInput.disabled=!promptReady;if(!promptReady)status.textContent='Custom instructions become available after Max updates.';
       } catch (_) {status.textContent='Voice personality unavailable. Appearance settings still work.';}
     }
     function open() {
       if(dialog.open)return;
-      current=load();selection=personality;populate(current);status.textContent='';
+      current=load();selection=personality;populate(current);promptInput.value=customPrompt;status.textContent='';
       dialog.showModal();fetchPersonality();
     }
     let saved=false;
     close.addEventListener('click',()=>dialog.close());
     dialog.addEventListener('close',()=>{ if(!saved)apply(load());saved=false;});
     button.addEventListener('click',open);
+    document.addEventListener('click', e=>{const nav=e.target.closest('#maxPersonalizationNav,[data-nav=personalization]');if(nav){e.preventDefault();e.stopPropagation();open();}},true);
+    promptInput.addEventListener('input',()=>{saved=false;});
     fields.addEventListener('submit',async e=>{
       e.preventDefault();save.disabled=true;status.textContent='Saving…';
       try {
         current=read();localStorage.setItem(KEY,JSON.stringify(current));apply(current);
-        if(serverReady&&selection!==personality){
-          const res=await fetch('/api/personality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({personality:selection})});
+        if(serverReady&&(selection!==personality||(promptReady&&promptInput.value.trim()!==customPrompt))){
+          const res=await fetch('/api/personality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(promptReady?{personality:selection,custom_prompt:promptInput.value}:{personality:selection})});
           const j=await res.json();
           if(!res.ok||j.ok!==true||j.personality!==selection)throw Error(j.error||'Voice preference could not be saved.');
-          personality=j.personality;
+          if(promptReady&&(typeof j.custom_prompt!=='string'||j.custom_prompt!==promptInput.value.trim()))throw Error('Custom instructions could not be saved.');
+          personality=j.personality;if(promptReady){customPrompt=j.custom_prompt;promptInput.value=customPrompt;}
         }
         status.textContent=serverReady?'Saved. Personality applies to your next voice session.':'Appearance saved on this device. Voice personality unavailable.';
         saved=true;
