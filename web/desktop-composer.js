@@ -23,5 +23,13 @@ function sync(){const next=mq.matches;if(desktop===next)return;desktop=next;
   for(const item of originals){const node=item.node;node.classList.add("max-live-tool");if(node.matches("[data-gx-share],[data-gx-ocr]")){item.label=document.createElement("span");item.label.textContent=node.hasAttribute("data-gx-share")?"Share screen":"Read screen text";node.append(item.label)}menu.append(node)}
  }else{close();for(const item of originals){item.label?.remove();item.label=null;item.node.classList.remove("max-live-tool");item.anchor.after(item.node)}barAnchor.after(bar);group.hidden=true;composer.classList.remove("max-composer-unified")}
 }
+// The Live control stays in its own slot in text mode. Explicitly switching
+// to Live first preserves Max's existing busy/recording checks.
+const liveToggle=byId("liveToggle");let startingLive=false;
+liveToggle?.addEventListener("click",async e=>{
+ if(window.MaxApp?.getModel?.().mode!=="text"||startingLive)return;
+ e.preventDefault();e.stopImmediatePropagation();startingLive=true;
+ try{if(await window.MaxApp.setMode("live"))liveToggle.click();}finally{startingLive=false;}
+},true);
 sync();mq.addEventListener("change",sync);
 })();

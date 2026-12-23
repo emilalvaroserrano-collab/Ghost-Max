@@ -1,0 +1,28 @@
+/* Fixed composer slots. Send and Stop are two states of the SAME action. */
+@media(min-width:761px) and (hover:hover){
+  .composer.max-composer-unified{display:grid!important;grid-template-columns:34px minmax(0,190px) minmax(0,64px) minmax(0,1fr) repeat(3,34px)!important;grid-template-rows:auto 34px!important;column-gap:6px!important;row-gap:6px!important;align-items:center!important;justify-items:stretch!important}
+  .composer.max-composer-unified #input{grid-column:1/-1!important;grid-row:1!important;min-width:0!important}
+  .composer.max-composer-unified .max-prompt-tools{grid-column:1!important;grid-row:2!important}
+  .composer.max-composer-unified #liveBar{display:contents!important}
+  .composer.max-composer-unified #liveBar .gx-model-select{grid-column:2!important;grid-row:2!important;width:100%!important;min-width:0!important;max-width:190px!important}
+  .composer.max-composer-unified #maxGoalComposer{grid-column:3!important;grid-row:2!important;max-width:100%!important;min-width:0!important}
+  .composer.max-composer-unified :is(#sendButton,#stopButton){grid-column:5!important;grid-row:2!important}
+  .composer.max-composer-unified #micButton{grid-column:6!important;grid-row:2!important}
+  .composer.max-composer-unified #liveToggle{grid-column:7!important;grid-row:2!important}
+  .composer.max-composer-unified :is(#sendButton,#stopButton,#micButton,#liveToggle){margin:0!important;width:34px!important;height:34px!important;min-width:34px!important;max-width:34px!important;justify-self:stretch!important;align-self:center!important}
+  .composer.max-composer-unified :is(#sendButton,#stopButton).hidden{display:none!important;visibility:hidden!important;pointer-events:none!important}
+}
+@media(max-width:760px),(hover:none) and (min-width:761px){
+  .composer:not(.max-composer-unified){display:grid!important;grid-template-columns:42px minmax(0,1fr) 42px!important;gap:6px!important}
+  .composer:not(.max-composer-unified) #micButton{grid-column:1!important;grid-row:1!important;margin:0!important}
+  .composer:not(.max-composer-unified) #input{grid-column:2!important;grid-row:1!important;min-width:0!important}
+  .composer:not(.max-composer-unified) :is(#sendButton,#stopButton){grid-column:3!important;grid-row:1!important;margin:0!important}
+  .composer:not(.max-composer-unified) :is(#sendButton,#stopButton).hidden{display:none!important;visibility:hidden!important;pointer-events:none!important}
+  #liveBar{display:grid!important;grid-template-columns:minmax(0,1fr) repeat(4,40px)!important;grid-template-rows:40px!important;gap:5px!important}
+  #liveBar #liveToggle{grid-column:5!important;grid-row:1!important;margin:0!important}
+}
+@media(max-width:760px),(hover:none) and (min-width:761px){
+  #liveBar{padding:0!important;margin:0 auto 7px!important;width:100%!important;max-width:850px!important;grid-template-rows:40px!important;align-items:center!important;justify-items:stretch!important}
+  #liveBar .gx-model-select{grid-column:1!important;grid-row:1!important;width:100%!important;min-width:0!important;max-width:100%!important;height:40px!important;margin:0!important}
+  #liveBar :is([data-gx-share],[data-gx-ocr],#maxScreenRecord,#liveToggle){width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;margin:0!important;padding:0!important;justify-self:stretch!important;align-self:center!important}
+}
