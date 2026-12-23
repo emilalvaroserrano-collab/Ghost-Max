@@ -127,3 +127,8 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .gx-header-stop-slot[data-gx-estop-slot] .gx-estop { padding:0 10px; font-size:13px; }
 }
 @media (max-width:350px) { .gx-header-stop-slot[data-gx-estop-slot] .gx-estop-on .gx-estop-label { display:none; } }
+/* Phone app viewport remains at native 1x; keep touch scrolling enabled. */
+@media(max-width:760px) and (pointer:coarse){
+html,body,#app { max-width:100vw; overscroll-behavior-x:none; touch-action:pan-x pan-y; }
+input,textarea,select,button { touch-action:manipulation; }
+}
