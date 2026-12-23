@@ -1,0 +1,36 @@
+/* Unified mobile chrome. Each control occupies a fixed, independent slot. */
+@media (max-width:760px) {
+  .topbar { display:flex!important; align-items:center; justify-content:space-between; min-height:56px; height:56px; flex:0 0 56px; gap:6px; padding:0 max(8px,env(safe-area-inset-right)) 0 max(8px,env(safe-area-inset-left)); }
+  .topbar-title { flex:0 0 auto!important; min-width:0; gap:4px; }
+  .topbar-title #sessionTitle,.topbar-title #agentActivity,.topbar-title #busyBadge,.topbar #minimizeOrb,.topbar #copyConversation { display:none!important; }
+  .topbar #menuButton,.topbar-actions > .icon-button:not(.hidden) { width:38px!important;height:38px!important;min-width:38px!important;min-height:38px!important;flex:0 0 38px; padding:0; margin:0; border-radius:10px; display:grid;place-items:center; }
+  .topbar #menuButton svg,.topbar-actions .icon-button svg { width:19px;height:19px; }
+  .topbar-actions { flex:1 1 0!important; min-width:0; gap:5px; justify-content:flex-end; }
+  .topbar-actions #peekTop,.topbar-actions .gx-open-btn,.topbar-actions #maxCommandTrigger {display:none!important}
+  .topbar-actions #modelTop { order:-1;flex:1 1 0;min-width:0;max-width:100%;height:36px;margin:0;padding:0 8px;font-size:11.5px;text-align:center;border-radius:10px; }
+  .topbar-actions [data-gx-key] { color:var(--muted); }
+  .topbar-actions [data-gx-estop-slot] .gx-estop { width:38px!important;min-width:38px;height:38px!important;padding:0!important;border-radius:10px;gap:0; }
+  .topbar-actions [data-gx-estop-slot] .gx-estop-label { display:none!important }
+  .topbar-actions [data-gx-estop-slot] .gx-estop-dot { width:13px;height:13px; }
+  .topbar-title #callPill:not(.hidden) { max-width:74px;min-width:0;flex:none;margin:0;padding:4px;gap:4px; }
+  .topbar-title #callPill .call-pill-name { display:none; }
+  .topbar-title #callPill img { width:20px;height:20px; }
+  .topbar-title #callPillTime {font-size:10px;}
+  .bottom-nav { grid-template-columns:repeat(4,minmax(0,1fr))!important; gap:4px; padding:4px max(8px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
+  .bottom-nav button { min-height:48px; max-width:none; width:100%; padding:3px 0; border-radius:11px; gap:2px; }
+  .bottom-nav button span { display:block!important; font-size:10px; line-height:1.1; }
+  .bottom-nav button svg { width:21px;height:21px; }
+  .composer-wrap { padding:0 10px 8px;margin-bottom:calc(57px + env(safe-area-inset-bottom))!important; }
+  #liveBar:not(.hidden) { grid-template-columns:minmax(0,1fr) repeat(4,40px)!important;grid-template-rows:40px;gap:5px!important;padding:0!important;margin:0 auto 7px; }
+  #liveBar .gx-model-select { width:100%; min-width:0; height:40px; font-size:12px; padding:0 7px; border-radius:10px; text-overflow:ellipsis; }
+  #liveBar :is([data-gx-share],[data-gx-ocr],#maxScreenRecord,#liveToggle) { display:grid!important;place-items:center;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;max-width:40px;margin:0!important;padding:0!important;border-radius:10px; }
+  #liveBar :is([data-gx-share],[data-gx-ocr],#maxScreenRecord,#liveToggle) svg {width:20px!important;height:20px!important;}
+  #liveBar #liveKey,#liveBar #liveEnd {display:none!important}
+  #liveBar #liveToggle{grid-column:5;grid-row:1;}
+  .composer:not(.max-composer-unified) { grid-template-columns:42px minmax(0,1fr) 42px!important; gap:6px; padding:7px!important; background:rgba(32,24,23,.95); border-radius:16px; }
+  .composer:not(.max-composer-unified) #input{grid-column:2;grid-row:1;min-height:38px;padding:8px 2px;font-size:16px;}
+  .composer:not(.max-composer-unified) :is(#sendButton,#stopButton) {grid-column:3!important;grid-row:1;margin:0!important;}
+  .composer:not(.max-composer-unified) :is(#sendButton,#stopButton).hidden{display:none!important;visibility:hidden!important;pointer-events:none!important;}
+  .composer:not(.max-composer-unified) :is(#sendButton,#stopButton,#micButton){width:42px;height:42px;min-width:42px;min-height:42px;border-radius:11px}
+}
+@media(max-width:350px){.topbar{gap:3px;padding-inline:5px}.topbar-actions{gap:3px}.topbar #menuButton,.topbar-actions>.icon-button:not(.hidden){width:34px!important;min-width:34px!important;flex-basis:34px}.topbar-title #callPill:not(.hidden){max-width:55px}.topbar-title #callPill img{display:none}.bottom-nav button span{font-size:9px}}

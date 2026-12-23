@@ -35,6 +35,7 @@
 <link rel="stylesheet" href="/project-images.css?v=1">
 <link rel="stylesheet" href="/project-threads.css?v=1">
 <link rel="stylesheet" href="/task-indicator.css?v=4">
+<link rel="stylesheet" href="/mobile-chrome.css?v=1">
 </head>
 <body>
   <div class="ambient ambient-a"></div>
@@ -261,6 +262,7 @@
           <button type="button" class="icon-button gx-share-btn" data-gx-share aria-label="Share screen with Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13.5V8m-2.6 2.4L12 7.8l2.6 2.6"/></svg></button>
           <button type="button" class="icon-button gx-share-btn" data-gx-ocr aria-label="Send on-screen text (OCR) to Gemini Live" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h2M18 4h2a1 1 0 0 1 1 1v2M21 17v2a1 1 0 0 1-1 1h-2M6 20H4a1 1 0 0 1-1-1v-2"/><path d="M7.5 15.5 10 8.5l2.5 7M8.3 13.3h3.4M14.5 11.5h3M16 9.5v6"/></svg></button>
           <button id="liveKey" class="panel-button">API key</button>
+          <button id="liveToggle" type="button" class="icon-button gx-live-toggle" data-state="off" aria-pressed="false" aria-label="Start live voice" title="Start live voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg></button>
           <button id="liveEnd" class="panel-button hidden" aria-label="End live session" title="End live session">End</button>
         </div>
         <div id="recordingBar" class="recording-bar hidden">
@@ -528,7 +530,7 @@
 <script src="/project-threads.js?v=1"></script>
 <dialog id="maxRemoteDialog" style="max-width:min(94vw,520px);width:100%;background:#261913;color:#f5e8dd;border:1px solid #e1a37342;border-radius:18px;padding:18px"><h3>Remote connection</h3><p id="maxRemoteStatus">Checking configured tunnel…</p><a id="maxRemoteLink" hidden rel="noopener noreferrer" target="_blank">Open mobile Max</a><div><button id="maxRemoteCopy" type="button" disabled>Copy URL</button><button id="maxRemoteClose" type="button">Close</button></div></dialog><script src="/max-remote.js?v=4"></script>
 <script src="/take-control.js?v=5"></script>
-<script src="/screen-record.js?v=1"></script>
+<script src="/screen-record.js?v=2"></script>
 <script src="/task-indicator.js?v=3"></script>
 </body>
 </html>
