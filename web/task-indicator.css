@@ -29,3 +29,6 @@
 @property --max-control-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
 @keyframes max-control-ring{to{--max-control-angle:360deg}}
 @media(prefers-reduced-motion:reduce){.max-control-button.max-control-running::before{animation:none}}
+
+.max-task-give{border:1px solid #ffbb7855;background:#8a542f;color:#fff1db;padding:4px 8px;border-radius:7px;font:600 10px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;cursor:pointer}
+.max-task-give[hidden]{display:none!important}

@@ -1162,12 +1162,39 @@ def _stopped_error():
     return None
 
 
+# A user-owned foreground must never execute an old click when given back.
+# Keep the current tool call waiting, without acquiring the input lock.
+def _wait_for_foreground_control(check_job=None, timeout=90):
+    import control_hold
+    if not control_hold.held():
+        return False
+    deadline = time.monotonic() + timeout
+    while control_hold.held():
+        if check_job is not None:
+            check_job()
+        st = safety_state(timeout=1.5)
+        if not st or st.get("stopped") is not False:
+            raise ToolError("Desktop control request cancelled: Max stopped or safety unavailable.")
+        if time.monotonic() >= deadline:
+            raise ToolError("Waiting for Give Control timed out. No desktop action was executed.")
+        time.sleep(0.25)
+    if check_job is not None:
+        check_job()
+    st = safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False:
+        raise ToolError("Max stopped or safety unavailable. No desktop action was executed.")
+    return True
+
 def run_tool(name, args, source="agent"):
     """Run one tool through the approval gate. Raises ToolError when blocked."""
     tool = TOOLS_BY_NAME.get(name)
     if not tool:
         raise ToolError("unknown tool: " + name)
     args = dict(args or {})
+    foreground = {"click","click_text","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_focus_tab","chrome_close_tab"}
+    if name in foreground and not (name=="window" and str(args.get("action","")).lower() in ("list","ls","windows")):
+        if _wait_for_foreground_control():
+            raise ToolError("User gave Max control. Re-observe the actual target window now and continue the authorized task with a fresh action; the previous action was NOT executed.")
     if name == "peekaboo_click_ui":
         import peekaboo_bridge as pb
         found=pb.target_info(args["job"],args["target"])
@@ -1885,7 +1912,10 @@ def _ghost_task(name,args):
     st=safety_state(timeout=1.5)
     if not st or st.get("stopped") is not False:raise ToolError("Max stopped or safety unavailable; no action executed.")
     read=name in GHOST_TASK_READ or name=="window" and str(actual.get("action","")).lower() in ("list","ls","windows")
-    if control_hold.held() and not read:raise ToolError(control_hold.block_message())
+    if not read and control_hold.held():
+        if _wait_for_foreground_control(lambda: leases.lease(job)):
+            leases.update(job,{"ghost_observation":{}})
+            raise ToolError("User gave Max control. Re-observe the actual target window with get_ocr or screenshot, then continue the authorized task. The previous action was NOT executed.")
     app=str(actual.get("app","")).strip()
     if app and any(x in app.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
     if not read and name in GHOST_TASK_TARGET:
