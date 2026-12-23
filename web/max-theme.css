@@ -1,0 +1,88 @@
+/* Shared Max UI contract. See MAX-UI-THEME.md before introducing a new page. */
+:root {
+  --max-header-height:44px;
+  --max-header-text:14px;
+  --max-header-weight:600;
+  --max-control-size:30px;
+  --max-control-radius:8px;
+  --max-icon-size:16px;
+  --max-header-gap:6px;
+  --max-header-x:14px;
+  --max-body-text:13px;
+  --max-caption-text:12px;
+  --max-panel-radius:11px;
+  --max-panel-gap:12px;
+}
+@media(max-width:760px){
+  :root{--max-header-height:56px;--max-control-size:38px;--max-control-radius:10px;--max-icon-size:18px;--max-header-x:10px}
+}
+@media(max-width:350px){
+  :root{--max-control-size:34px;--max-icon-size:17px;--max-header-gap:3px;--max-header-x:6px}
+}
+/* All full page, sheet and tool headers use the same vertical rhythm. */
+body :is(.topbar,.max-plugin-header,.sheet-head,.integration-head,.history-head,.max-skills-head,.max-connector-head,.max-schedule-head,.max-project-head,.max-git-head,.max-project-tool-head,.max-image-head,.max-threads-head,.ma-head,.panel-head,.modal-head,.max-theme-header){
+  min-height:var(--max-header-height)!important;
+  padding-block:calc((var(--max-header-height) - var(--max-control-size))/2 - 1px)!important;
+  padding-inline:var(--max-header-x);
+  gap:var(--max-header-gap);
+  align-items:center;
+  flex-shrink:0;
+  border-bottom:1px solid var(--line);
+}
+body :is(.topbar,.max-plugin-header,.sheet-head,.integration-head,.history-head,.max-skills-head,.max-connector-head,.max-schedule-head,.max-project-head,.max-git-head,.max-project-tool-head,.max-image-head,.max-threads-head,.ma-head,.panel-head,.modal-head,.max-theme-header) :is(h2,h3,strong,.max-theme-title),
+body .topbar .session-title {
+  font-size:var(--max-header-text)!important;
+  font-weight:var(--max-header-weight)!important;
+  line-height:1.25;
+  letter-spacing:-.015em;
+  margin-block:0;
+}
+body :is(.max-plugin-header,.sheet-head,.integration-head,.history-head,.max-skills-head,.max-connector-head,.max-schedule-head,.max-project-head,.max-git-head,.max-project-tool-head,.max-image-head,.max-threads-head,.ma-head,.panel-head,.modal-head,.max-theme-header) > button:is([aria-label*="Close"],[aria-label*="Back"],.panel-close,.max-theme-icon),
+body .max-plugin-header .max-plugin-more-wrap>button,
+body .topbar :is(.icon-button,#desktopSidebarToggle),
+body .topbar [data-gx-estop-slot] .gx-estop {
+  width:var(--max-control-size)!important;height:var(--max-control-size)!important;
+  min-width:var(--max-control-size)!important;min-height:var(--max-control-size)!important;
+  max-height:var(--max-control-size)!important;
+  flex-basis:var(--max-control-size)!important;
+  padding:0!important;border-radius:var(--max-control-radius)!important;
+  align-items:center;justify-content:center;
+}
+/* Preserve the red emergency stop and its active/stopped semantics. */
+body :is(.max-plugin-header,.sheet-head,.integration-head,.history-head,.max-skills-head,.max-connector-head,.max-schedule-head,.max-project-head,.max-git-head,.max-project-tool-head,.max-image-head,.max-threads-head,.ma-head,.panel-head,.modal-head,.max-theme-header) > button:is([aria-label*="Close"],[aria-label*="Back"],.panel-close,.max-theme-icon),
+body .max-plugin-header .max-plugin-more-wrap>button {
+  background:var(--panel-2);border:1px solid var(--line-strong);color:var(--text);font-size:20px;line-height:1;
+}
+body :is(.max-plugin-header,.sheet-head,.integration-head,.history-head,.max-skills-head,.max-connector-head,.max-schedule-head,.max-project-head,.max-git-head,.max-project-tool-head,.max-image-head,.max-threads-head,.ma-head,.panel-head,.modal-head,.max-theme-header) > button svg,
+body .max-plugin-header .max-plugin-more-wrap>button svg,
+body .topbar .icon-button svg{
+  width:var(--max-icon-size)!important;height:var(--max-icon-size)!important;
+}
+body .topbar .model-pill{height:var(--max-control-size);min-height:var(--max-control-size);padding-block:0;border-radius:var(--max-control-radius)}
+body #maxPluginBrowser .max-plugin-header,
+body #maxSkillsPage .max-plugin-header,
+body #scheduledTaskDialog.max-automation-page .max-schedule-head{
+  grid-template-columns:var(--max-control-size) minmax(0,1fr) var(--max-control-size);
+  gap:var(--max-header-gap)
+}
+body #maxPluginBrowser .max-plugin-header{padding-inline:max(var(--max-header-x),calc((100% - 900px)/2))}
+body #maxPluginBrowser .max-plugin-header>button,body #maxPluginBrowser #maxPluginMore{border-radius:var(--max-control-radius)!important}
+body #maxPluginMoreMenu{top:calc(var(--max-control-size) + 7px)}
+body #scheduledTaskDialog.max-automation-page #scheduledTaskClose{width:var(--max-control-size)!important;height:var(--max-control-size)!important;border-radius:var(--max-control-radius)!important}
+body .topbar-actions{gap:var(--max-header-gap)}
+/* Reusable component classes for all new pages. */
+.max-theme-panel{background:var(--panel-solid);border:1px solid var(--line);border-radius:var(--max-panel-radius);padding:var(--max-panel-gap);min-width:0}
+.max-theme-button{min-height:var(--max-control-size);padding:0 10px;border-radius:var(--max-control-radius);border:1px solid var(--line-strong);background:var(--panel-2);color:var(--text);font-size:var(--max-body-text);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.max-theme-button:hover,.max-theme-icon:hover{background:var(--accent-soft)}
+.max-theme-icon{display:inline-flex;align-items:center;justify-content:center}
+.max-theme-caption{font-size:var(--max-caption-text);color:var(--muted)}
+/* Header refresh is the same icon control as Back; menu list actions are excluded. */
+body #maxSkillsPage .max-plugin-header>button{
+  width:var(--max-control-size)!important;height:var(--max-control-size)!important;
+  min-width:var(--max-control-size)!important;min-height:var(--max-control-size)!important;
+  max-height:var(--max-control-size)!important;
+  flex-basis:var(--max-control-size)!important;
+  padding:0!important;border-radius:var(--max-control-radius)!important;
+  border:1px solid var(--line-strong);background:var(--panel-2);color:var(--text)
+}
+.max-theme-header{display:flex;justify-content:space-between;min-width:0}
