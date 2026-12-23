@@ -62,15 +62,15 @@ html, body { max-width: 100%; overflow-x: hidden; }
     display: grid; grid-template-columns: repeat(6, 1fr);
     position: fixed; z-index: 860; left: 0; right: 0; bottom: 0;
     padding: 4px calc(env(safe-area-inset-right) + 4px) calc(env(safe-area-inset-bottom) + 4px) calc(env(safe-area-inset-left) + 4px);
-    background: rgba(10, 11, 17, .94); border-top: 1px solid rgba(255,255,255,.08);
+    background: rgba(20,14,12, .94); border-top: 1px solid rgba(255,255,255,.08);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   }
   .bottom-nav button {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    min-height: 50px; border: 0; background: none; color: #9aa0b4; font: inherit; font-size: 10.5px;
+    min-height: 50px; border: 0; background: none; color: #b6a59b; font: inherit; font-size: 10.5px;
     border-radius: 10px; cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
-  .bottom-nav button:active, .bottom-nav button[aria-current=true] { color: #eef0f7; background: rgba(124,140,255,.14); }
+  .bottom-nav button:active, .bottom-nav button[aria-current=true] { color: #f5eee9; background: rgba(255,154,72,.14); }
   .bottom-nav svg { width: 22px; height: 22px; }
   .bottom-nav button[data-gx-mode=paused] { color: #ffb3c0; }
 
@@ -127,3 +127,128 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .gx-header-stop-slot[data-gx-estop-slot] .gx-estop { padding:0 10px; font-size:13px; }
 }
 @media (max-width:350px) { .gx-header-stop-slot[data-gx-estop-slot] .gx-estop-on .gx-estop-label { display:none; } }
+
+/* mobile-sidebar-hit-testing-fix: avoid trapping the sidebar under its own backdrop. */
+@media (max-width:760px) {
+  .app { z-index:auto; }
+  .sidebar { height:100dvh; max-height:100dvh; overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch; }
+  .sidebar > * { flex-shrink:0; }
+  .sidebar .side-spacer { flex:1 0 0; }
+  #modelModal { z-index:990; padding:calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px); }
+  #modelModal .modal-card { max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px); min-height:0; }
+  #modelModal .modal-head, #modelModal .model-search, #modelModal .model-filters, #modelModal .modal-foot { flex-shrink:0; }
+  #modelModal .model-list { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch; }
+}
+
+/* Max lime orb brand and independent fixed sidebar header. */
+.sidebar-scroll { display:contents; }
+.brand-mark, .hero-mark { background:none; border:0; box-shadow:none; }
+.brand-mark .max-brand-orb { width:38px; height:38px; display:block; }
+.hero-mark .max-brand-orb { width:76px; height:76px; display:block; }
+@media (max-width:760px) {
+  .sidebar { overflow:hidden; gap:18px; }
+  .sidebar > .brand { flex:0 0 auto; }
+  .sidebar-scroll { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; gap:18px; overflow-y:auto; overflow-x:hidden; overscroll-behavior-y:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch; padding-bottom:8px; }
+  .sidebar-scroll > * { flex-shrink:0; }
+  .sidebar-scroll > .side-spacer { flex:1 0 0; }
+}
+
+.max-brand-orb { animation:max-orb-wave 4.2s ease-in-out infinite; transform-origin:center; }
+@keyframes max-orb-wave { 0%,100% { transform:scale(1) rotate(-2deg); } 33% { transform:scale(1.025,.99) rotate(1deg); } 66% { transform:scale(.99,1.025) rotate(-1deg); } }
+@media (prefers-reduced-motion:reduce) { .max-brand-orb { animation:none; } }
+
+/* Minimal mobile welcome: keep the orb, not large explanatory copy or prompt cards. */
+@media (max-width:760px) {
+  #welcome h1, #welcome > p, #welcome .suggestions, #welcome .welcome-note { display:none !important; }
+  #welcome { margin: max(12vh, 36px) auto 0; }
+  #welcome .hero-mark { width: clamp(124px, 36vw, 176px); height: clamp(124px, 36vw, 176px); margin:0 auto; }
+  #welcome .hero-mark .max-brand-orb { width:100%; height:100%; }
+}
+
+.max-mobile-title { display:none; }
+@media (max-width:760px) {
+  #welcome .max-mobile-title { display:block; font-size:25px; font-weight:640; letter-spacing:-.03em; color:var(--text); margin-top:18px; }
+}
+
+.mobile-history { display:none; }
+@media(max-width:760px) {
+  .sidebar-scroll .side-action, #sidebarStatus, .sidebar-scroll .side-spacer, .sidebar-scroll .side-foot { display:none !important; }
+  .mobile-history { display:flex; margin-top:10px; }
+  #mobileHistoryList { display:flex; flex-direction:column; gap:3px; }
+  .history-entry { display:flex; flex-direction:column; text-align:left; gap:4px; padding:12px 9px; min-height:44px; color:var(--text); border-radius:10px; border-bottom:1px solid var(--line); }
+  .history-entry:hover,.history-entry:active { background:var(--accent-soft); }
+  .history-entry strong { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:540; }
+  .history-entry small,.history-empty { color:var(--muted); font-size:11px; }
+  .mobile-history-dialog { width:min(92vw,560px); max-height:85dvh; padding:0; overflow:hidden; background:var(--panel-solid); color:var(--text); border:1px solid var(--line-strong); border-radius:16px; }
+  .mobile-history-dialog[open] { display:flex; flex-direction:column; }
+  .mobile-history-dialog::backdrop { background:#0009; }
+  .history-head { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--line); flex:none; }
+  .history-head strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .history-head button { min-width:40px; min-height:40px; font-size:24px; }
+  .history-turns { overflow-y:auto; min-height:0; padding:14px; display:flex; flex-direction:column; gap:14px; overscroll-behavior:contain; }
+  .history-turn { white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; border-radius:12px; background:var(--panel-2); }
+  .history-turn b { display:block; color:var(--accent); font-size:12px; margin-bottom:5px; }
+}
+
+@media(max-width:760px){ .history-search { display:flex; align-items:center; gap:8px; min-height:44px; border:1px solid var(--line-strong); border-radius:12px; padding:0 10px; background:var(--bg-2); color:var(--muted); } .history-search svg { width:19px; height:19px; flex:none; } .history-search input { min-width:0; flex:1; width:100%; border:0; outline:0; background:none; color:var(--text); font-size:16px; padding:10px 0; } .history-search:focus-within { border-color:var(--accent); } }
+
+@media(max-width:760px){ .history-entry time, .history-message-time { color:var(--muted); font-size:11px; line-height:1.3; } .history-message-time { display:block; margin:-2px 0 8px; } }
+
+/* Max chat avatar uses the same original amber-pink orb. */
+.msg.assistant .avatar { background:none; border:0; box-shadow:none; border-radius:50%; overflow:hidden; }
+.msg.assistant .avatar .max-chat-orb { width:100%; height:100%; object-fit:contain; display:block; }
+
+#copyConversation { flex:none; }
+#copyConversation svg { width:18px;height:18px; }
+@media(max-width:760px){ #copyConversation { width:36px; min-width:36px; min-height:40px; } .topbar:has(#copyConversation:not(.hidden)) .topbar-actions { gap:4px; } }
+
+/* Per-message actions without cluttering the header. */
+.msg.user .user-body { display:flex; flex-direction:column; align-items:flex-end; max-width:min(640px,82%); min-width:0; }
+.msg.user .user-body .bubble { max-width:100%; }
+.message-actions { display:flex; align-items:center; gap:3px; margin-top:4px; }
+.message-action { width:34px; height:32px; display:inline-flex; justify-content:center; align-items:center; color:var(--muted); border:0; border-radius:8px; padding:0; background:none; }
+.message-action svg { width:17px; height:17px; }
+.message-action:hover,.message-action:focus-visible,.message-action[aria-pressed=true] { color:var(--accent); background:var(--accent-soft); }
+@media(max-width:760px){ .message-action { width:40px; height:40px; } }
+
+/* Compact voice selector in the fixed Max sidebar header. */
+.brand > .brand-mark { flex: 0 0 auto; }
+.brand > .brand-text { min-width: 0; flex: 1 1 auto; }
+.max-voice-select { margin-left:auto; flex:0 1 108px; width:108px; min-width:76px; max-width:43%; min-height:38px; padding:6px 5px 6px 9px; color:#f6e7dd; background:#241914; border:1px solid #ffffff26; border-radius:10px; font:inherit; font-size:13px; color-scheme:dark; }
+.max-voice-select:focus-visible { outline:2px solid #ff9a48; outline-offset:2px; }
+@media(max-width:760px){.max-voice-select{min-height:42px;font-size:16px;}}
+
+/* The sidebar header and Save Settings footer stay fixed; only its center scrolls. */
+.sidebar { overflow:hidden; min-height:0; }
+.sidebar > .brand,.sidebar-save-footer { flex:0 0 auto; }
+.sidebar-scroll { display:flex;flex-direction:column;flex:1 1 auto;min-height:0;gap:18px;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain; }
+.sidebar-scroll > * { flex-shrink:0; }
+.sidebar-scroll > .side-spacer { flex:1 0 0; }
+#maxVoiceStatus { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+.sidebar-save-footer { padding-top:10px;border-top:1px solid #ffffff13; }
+.max-save-settings { width:100%;min-height:46px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border:1px solid #e59b6c55;border-radius:12px;background:linear-gradient(110deg,#59301e,#44212e);color:#ffdfcf;font:inherit;font-weight:650;cursor:pointer; }
+.max-save-settings:disabled { opacity:.7;cursor:wait; }
+.max-save-settings[data-state="success"] { background:#193b29;color:#a9efbd;border-color:#5aa57299; }
+.max-save-settings[data-state="error"] { background:#3a2025;color:#ffb7bd;border-color:#ca6574; }
+.max-save-icon { width:18px;height:18px;flex:none; }
+@media(max-width:760px){.sidebar-save-footer{padding-bottom:env(safe-area-inset-bottom,0px);}}
+
+/* Live control is a real start/end toggle; keep legacy End in the compact view only. */
+#liveBar #liveEnd { display:none!important; }
+#liveBar #liveToggle { margin-left:auto;flex:0 0 auto; }
+.gx-live-toggle[data-state="off"] { color:#e2b9a6;background:#2b1c16;border-color:#ffffff25; }
+.gx-live-toggle[data-state="connecting"] { color:#ffce9b;background:#4d3020;border-color:#e8a36b; }
+.gx-live-toggle[data-state="on"] { color:#a2f4c1;background:#193b29;border-color:#69d79c; }
+.gx-live-toggle svg {width:21px;height:21px;}
+@media(max-width:760px){#liveBar #liveToggle{min-height:40px;min-width:40px;}}
+
+/* Every task card has a copy button; no toggle or action is triggered. */
+.tool-copy.message-action { flex:0 0 32px;width:32px;height:32px;min-height:32px;align-self:center;margin-left:0;color:#cbb5a9; }
+.tool-copy.message-action svg { width:16px;height:16px; }
+.tool-copy.message-action:hover,.tool-copy.message-action:focus-visible {color:#ffbe97;background:#ffb27b16;}
+@media(max-width:760px){ .tool-copy.message-action { flex-basis:36px;width:36px;height:36px;min-height:36px; } }
+/* Phone app viewport remains at native 1x; keep touch scrolling enabled. */
+@media(max-width:760px) and (pointer:coarse){
+html,body,#app { max-width:100vw; overscroll-behavior-x:none; touch-action:pan-x pan-y; }
+input,textarea,select,button { touch-action:manipulation; }
+}

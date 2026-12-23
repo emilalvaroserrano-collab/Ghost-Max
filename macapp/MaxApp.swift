@@ -219,8 +219,8 @@ struct PermissionPane:View {
                     .padding(13).background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:12))
                 }
                 Divider()
-                HStack{VStack(alignment:.leading){Text("Peekaboo computer-use plugin").font(.headline);Text("OpenCode worker · Gemini Live voice orchestrator").font(.caption).foregroundStyle(.secondary)
-                    Text(FileManager.default.fileExists(atPath:PeekabooNativeBridge.shared.socketPath) ? "Local plugin bridge connected" : "Local plugin bridge starting").font(.caption2).foregroundStyle(.secondary)};Spacer();Text(m.peekStatus.isEmpty ? "Needs native grants":"Detected").foregroundStyle(m.peekStatus.isEmpty ? Color.secondary:Color.green)}
+                HStack{VStack(alignment:.leading){Text("Ghost Max computer-use engine").font(.headline);Text("OpenCode worker · Gemini Live voice orchestrator").font(.caption).foregroundStyle(.secondary)
+                    Text(FileManager.default.fileExists(atPath:PeekabooNativeBridge.shared.socketPath) ? "Native permission diagnostics connected" : "Native permission diagnostics starting").font(.caption2).foregroundStyle(.secondary)};Spacer();Text(m.peekStatus.isEmpty ? "Needs native grants":"Detected").foregroundStyle(m.peekStatus.isEmpty ? Color.secondary:Color.green)}
                 ForEach(m.peekStatus.keys.sorted(),id:\.self){k in HStack{Text(k).font(.callout);Spacer();Text(m.peekStatus[k]==true ? "Granted":"Needs approval").foregroundStyle(m.peekStatus[k]==true ? .green:.orange)}}
                 Divider()
                 Toggle("Automatically allow Max microphone after the macOS grant",isOn:$m.autoMic)

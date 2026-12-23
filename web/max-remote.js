@@ -6,7 +6,7 @@ const style=document.createElement("style");style.textContent=`
 #maxRemoteDialog{position:fixed!important;inset:0!important;margin:auto!important;width:min(90vw,370px)!important;max-width:370px!important;max-height:calc(100vh - 32px)!important;box-sizing:border-box;padding:26px 24px!important;text-align:center!important;border-radius:24px!important;background:linear-gradient(155deg,#3b241d,#231713 62%,#2b1c22)!important;border:1px solid #e5a18255!important;box-shadow:0 24px 90px #000a,inset 0 1px 0 #ffffff0b!important;overflow:auto}
 #maxRemoteDialog::backdrop{background:#090607c7;backdrop-filter:blur(7px)}
 #maxRemoteDialog h3{font-size:21px!important;line-height:1.25;margin:10px 0 7px!important;letter-spacing:-.02em;color:#fff0e5;font-weight:650}
-#maxRemoteDialog .max-qr-mark{width:43px;height:43px;object-fit:contain;display:block;margin:0 auto 10px;filter:drop-shadow(0 0 16px #f3a46c4d)}
+#maxRemoteDialog .max-qr-mark{width:43px;height:43px;object-fit:contain;display:block;margin:0 auto 10px;clip-path:circle(38%);transform:scale(1.18);background:transparent;filter:drop-shadow(0 0 16px #f3a46c4d)}
 #maxRemoteStatus{font-size:13px!important;line-height:1.5;color:#d7b9aa;margin:0 auto 15px!important;max-width:265px}
 #maxRemoteDialog .max-qr-image{display:block;width:214px;height:214px;object-fit:contain;background:#fff;border:10px solid #fff;border-radius:18px;margin:18px auto 14px;box-shadow:0 7px 25px #0005}
 #maxRemoteDialog .max-qr-image[hidden]{display:none!important}

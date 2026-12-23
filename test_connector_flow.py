@@ -1,0 +1,35 @@
+import tempfile, pathlib, threading, time, os, sys
+from connector_auth_flow import CatalogSetup,OAuthAttempt,scope_for,AppConnectorError
+assert scope_for("google-gmail","read")=="https://www.googleapis.com/auth/gmail.readonly offline_access"
+try:scope_for("canva","write");raise AssertionError("invented access")
+except AppConnectorError:pass
+class Manager:
+ def __init__(self,w):self.workspace=w;self.opencode="/bin/false";self.lock=threading.RLock();self.servers={};self.calls=[]
+ def _read_config(self):return self.servers
+ def _servers(self,x):return x
+ def _server_status(self):return {k:"needs_auth" for k in self.servers}
+ def add(self,x):self.calls.append(x);self.servers["max-"+x["id"]]={"oauth":{"scope":x["scope"]}}
+with tempfile.TemporaryDirectory() as td:
+ m=Manager(td);s=CatalogSetup(m)
+ try:s.action({"id":"evil","action":"configure","confirmed":True});raise AssertionError("arbitrary")
+ except AppConnectorError:pass
+ try:s.action({"id":"google-gmail","action":"configure","confirmed":False});raise AssertionError("unconfirmed")
+ except AppConnectorError:pass
+ a=s.action({"id":"google-gmail","action":"configure","confirmed":True,"access":"read","clientID":"fixture-id","clientSecret":"fixture-only"})
+ assert a["status"]=="needs_auth" and a["access"]=="read"
+ assert "fixture" not in str(a)
+ assert m.calls[0]["scope"].endswith("gmail.readonly offline_access")
+ f=pathlib.Path(td)/"fake-opencode";f.write_text("#!/bin/sh\necho 'Open: https://accounts.example.com/oauth?client_id=fixture&state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A19876%2Fcallback'\nread -r response\n[ \"$response\" = 'http://127.0.0.1:19876/callback?code=fixture&state=abc' ]\n");f.chmod(0o700)
+ attempt=OAuthAttempt(str(f),td,"max-test")
+ for i in range(50):
+  if attempt.public()["url"]:break
+  time.sleep(.05)
+ assert attempt.public()["url"].startswith("https://accounts.example.com/")
+ try:attempt.complete("http://127.0.0.1:19876/callback?code=fixture&state=wrong");raise AssertionError("wrong state accepted")
+ except AppConnectorError:pass
+ attempt.complete("http://127.0.0.1:19876/callback?code=fixture&state=abc")
+ for i in range(50):
+  if attempt.finished:break
+  time.sleep(.05)
+ assert attempt.public()["state"]=="finished",attempt.public()
+ print("PASS: known connector-only configuration; read scope; explicit confirmation; no secret in status; PTY auth link; rejected invalid state; accepted matching callback")

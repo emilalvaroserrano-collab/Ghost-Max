@@ -52,6 +52,7 @@ from project_ide import ProjectIDE
 from git_workspace import GitWorkspace, GitWorkspaceError
 from max_artifacts import MaxArtifacts, ArtifactError
 import max_personalization
+from connector_auth_flow import CatalogSetup
 import safety
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -488,7 +489,7 @@ def get_all_messages(session_id):
             params = {"limit": "200", "cursor": cursor}
         try:
             res = oc_request("GET", "/api/session/%s/message?%s" % (
-                urllib.parse.quote(session_id, safe=""), urllib.parse.urlencode(params)))
+                urllib.parse.quote(session_id, safe=""), urllib.parse.urlencode(params)),timeout=15)
         except ApiError as e:
             if e.status == 404:
                 raise
@@ -628,6 +629,7 @@ MODEL_INTEGRATIONS = ModelIntegrations(oc_request, oc_location, models_payload_c
 SKILL_IMPORTS = SkillImports(HOME, AGENT_DIR, oc_request, oc_location)
 
 APP_CONNECTORS = AppConnectors(HOME, AGENT_DIR, oc_request, oc_location, OPENCODE_BIN)
+CATALOG_SETUP = CatalogSetup(APP_CONNECTORS)
 
 def find_model_ref(provider_id, model_id):
     payload = models_payload_cached()
@@ -1028,7 +1030,7 @@ class CodingWorker:
             "result": t["result"], "error": t["error"],
             "created": t["created"], "started": t["started"], "finished": t["finished"],
             "elapsed_s": t["elapsed_s"], "first_progress_s": t["first_progress_s"],
-            "reason": t.get("reason"), "model": t.get("model"),
+            "reason": t.get("reason"), "model": t.get("model"), "owner": t.get("owner"), "kind": t.get("kind"), "engine":t.get("engine"), "evidence": t.get("evidence"), "artifact_verification":t.get("artifact_verification"),
         }
 
     def _prune(self):
@@ -1168,7 +1170,7 @@ class CodingWorker:
             self.tasks[tid] = task
             self.order.append(tid)
             self._prune()
-        prompt = self._prompt_text(ws, objective, mode)
+        prompt = self._prompt_text(ws, objective, mode) + max_personalization.voice_guidance()
         try:
             self._oc("POST", "/api/session/%s/prompt" % urllib.parse.quote(session_id, safe=""),
                      {"text": prompt}, timeout=30)
@@ -1232,6 +1234,14 @@ class CodingWorker:
             if task["status"] not in ("queued", "running"):
                 return
             task["progress"].append(dict(item, at=round(now, 3)))
+            kind=str(item.get("type",""))
+            if kind in ("assistant","tool","session.text.delta","session.reasoning.delta","session.tool.input.started","session.tool.called","session.tool.success","session.tool.failed"):
+                task["_last_progress_mono"]=time.monotonic()
+            if kind=="session.tool.called" or (kind=="tool" and item.get("status") in ("running","pending","preparing")):
+                task.setdefault("_tool_inflight_since",time.monotonic())
+            elif kind in ("session.tool.success","session.tool.failed") or (kind=="tool" and item.get("status") in ("completed","error","failed")):
+                task.pop("_tool_inflight_since",None)
+
             if task["first_progress_s"] is None:
                 task["first_progress_s"] = round(now - task["started"], 3)
             if len(task["progress"]) > 60:
@@ -1272,6 +1282,7 @@ class CodingWorker:
         if not kind or "session." not in kind:
             return
         text = data.get("text") or data.get("name") or data.get("tool") or data.get("summary") or ""
+        if kind.startswith("session.tool.input."):text=data.get("name") or data.get("tool") or "Preparing tool input"
         if isinstance(text, dict):
             text = json.dumps(text)[:200]
         self._add_progress(task, {"type": kind, "text": str(text)[:300]})
@@ -1351,10 +1362,15 @@ class CodingWorker:
             return True
         return False
 
+    def _deadline_reason(self,task,started,now):
+        if now-started>self.timeout_s:return "coding job timed out after %ds" % self.timeout_s
+        return None
+
     def _run(self, task):
         q = self.hub.subscribe() if self.hub is not None else None
         seen_ids, msg_sig = set(task.get("seen_ids") or ()), dict(task.get("msg_sig") or {})
-        started = time.time()
+        started = time.monotonic()
+        with self.lock:task["_last_progress_mono"]=started
         try:
             while True:
                 with self.lock:
@@ -1363,9 +1379,11 @@ class CodingWorker:
                     if task.get("cancel"):
                         self._finish(task, "cancelled", error="cancelled by user", reason="cancelled by user")
                         return
-                if time.time() - started > self.timeout_s:
-                    self._add_progress(task, {"type": "timeout", "text": "coding job timed out"})
-                    self._finish(task, "failed", error="coding job timed out after %ds" % self.timeout_s)
+                    now=time.monotonic()
+                    deadline=self._deadline_reason(task,started,now)
+                if deadline:
+                    self._add_progress(task, {"type": "timeout", "text": deadline})
+                    self._finish(task, "failed", error=deadline)
                     return
                 if q is not None:
                     try:
@@ -1397,6 +1415,135 @@ class CodingWorker:
                     (t["result"] or t["error"] or "")[:120]))
             return "\n".join(lines)
 
+
+class OperatorWorker(CodingWorker):
+    """Voice-owned worker: pinned OpenCode model; only lease-scoped Ghost Max tools."""
+    def __init__(self,*args,timeout_s=None,idle_timeout_s=None,**kwargs):
+        # A desktop workflow is not a 3-minute chat request. Keep a hard cap,
+        # but don't terminate a job that is actively making measurable progress.
+        super().__init__(*args,timeout_s=1800 if timeout_s is None else timeout_s,**kwargs)
+        self.idle_timeout_s=240 if idle_timeout_s is None else idle_timeout_s
+
+    def _deadline_reason(self,task,started,now):
+        elapsed=now-started
+        if elapsed>self.timeout_s:
+            return "Computer task reached its %d-minute maximum; stopped safely. Review the last verified step before resuming." % max(1,round(self.timeout_s/60))
+        last=task.get("_last_progress_mono",started)
+        inflight=task.get("_tool_inflight_since")
+        # Visible typing and explicit foreground handoff can legitimately take longer.
+        allowance=620 if inflight is not None else self.idle_timeout_s
+        if now-last>allowance:
+            return "Computer operator stalled: no new model or tool progress for %ds. Review the last step; no blind retry." % allowance
+        return None
+
+    def submit(self, objective, owner):
+        import peekaboo_bridge as pb
+        objective=str(objective or "").strip()
+        if not owner or not objective or len(objective)>4000: raise CodingError("objective and voice owner required")
+        if SAFETY.blocked_error(): raise CodingError(SAFETY.blocked_error())
+        model=self._model_preference.selected()
+        if not model: raise CodingError("No OpenCode operator model selected")
+        with self.lock:
+            if self.busy(): raise CodingError("A computer operator job is already running")
+            tid="o%d"%next(self.counter)
+            task={"id":tid,"task_id":tid,"workspace":LOCATION,"objective":objective,"mode":"computer-use",
+                  "session_id":None,"status":"queued","progress":[],"result":None,"error":None,
+                  "created":time.time(),"started":time.time(),"finished":None,"action_id":None,
+                  "first_progress_s":None,"elapsed_s":None,"cancel":False,"source":"gemini-live",
+                  "owner":owner,"kind":"operator","engine":"ghost-max","model":model,"seen_ids":set(),"msg_sig":{},
+                  "lease":pb.create_lease(self.timeout_s+60)}
+            pb.update(task["lease"],{"objective":objective})
+            self.tasks[tid]=task; self.order.append(tid); self._prune()
+        self._emit({"type":"coding_started","task":self._public(task)})
+        threading.Thread(target=self._dispatch,args=(task,),name="operator-"+tid,daemon=True).start()
+        return {"ok":True,**self._public(task)}
+    def busy(self,owner=None):
+        with self.lock: return any(t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) for t in self.tasks.values())
+    def _interrupt(self,t):
+        if t.get("session_id"):
+            try: self._oc("POST","/api/session/%s/interrupt"%urllib.parse.quote(t["session_id"],safe=""),{},timeout=5)
+            except Exception: pass
+    def _dispatch(self,t):
+        try:
+            model=t["model"]
+            res=self._oc("POST","/api/session",{"title":"Max computer operator","agent":"max-ghost-worker",
+                  "location":{"directory":LOCATION},"model":{k:model[k] for k in ("providerID","id","variant") if model.get(k)}},timeout=30)
+            sid=(res.get("data") or {}).get("id")
+            if not sid: raise CodingError("No worker session")
+            with self.lock:
+                t["session_id"]=sid
+                if t["cancel"]: self._interrupt(t); return
+                t["status"]="running"
+            prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
+            prompt += "\nPlan the user's full sequence before acting. Skip repetitive narration between tool calls; the response stream already shows actual tool progress. Act, verify, then give a concise result. For each step, perform the shortest normal visible UI action, then verify its result. Do not endlessly scroll or re-read the same screen. If the target is missing, open/focus it once, inspect fresh window geometry, and choose a different verified method. Finder: when the user asks for Desktop, use open_app with app Finder and target ~/Desktop to make a real Finder window; confirm Desktop, then use Command+Shift+N (new folder), type the exact name and Return, and verify it exists. Use Command+T for a requested new Chrome tab, navigate to the actual requested webpage, locate the page search box with fresh OCR/AX, and type the query. TextEdit: Command+N, Shift+Command+T for plain text, progressive typing, Command+S and the save dialog; verify the actual file in Finder. When the objective explicitly asks to save a PNG screenshot, use ghost_task_save_screenshot on the verified report window and exact requested Desktop folder/file, then verify both files visibly. Cropped screenshot coordinates are local to the image: add its reported region origin; OCR center coordinates are already global screen points. Do not mark a multi-step task complete until the requested final artifact and final verification are observed. Report a precise partial result if blocked. If focus changes, never click coordinates from the previous app; re-focus and re-observe only while you own control. Respect Take Control and Stop at all times.\n"
+            prompt += max_personalization.voice_guidance()
+            self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
+            if t["cancel"]: self._interrupt(t); return
+            self._run(t)
+        except Exception as e:
+            self._finish(t,"failed",error="Operator worker failed: "+str(e)[:300])
+            self._interrupt(t)
+    @staticmethod
+    def _requested_files(objective,home=None):
+        # Only validate filenames in an explicitly named Desktop folder.
+        if "desktop" not in str(objective).casefold():return None
+        found=re.search(r"(?i)\bfolder named\s+[\x22\x27]?([A-Za-z0-9][A-Za-z0-9._-]{0,99})",str(objective))
+        if not found:return None
+        names=sorted(set(re.findall(r"(?i)\b[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:txt|png|pdf|md|csv)\b",str(objective))))
+        if not names:return None
+        folder_name=found.group(1).rstrip(".")
+        folder=os.path.join(home or os.path.expanduser("~"),"Desktop",folder_name)
+        if not os.path.isdir(folder) or os.path.islink(folder):return {"folder":folder_name,"missing":names}
+        missing=[]
+        for name in names:
+            path=os.path.join(folder,name)
+            if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path)==0:missing.append(name)
+        return {"folder":folder_name,"missing":missing,"verified":[n for n in names if n not in missing]}
+
+    def _finish(self,t,status,**kw):
+        import peekaboo_bridge as pb
+        try: evidence=pb.lease(t.get("lease")).get("evidence",[])
+        except Exception: evidence=[]
+        t["evidence"]=evidence
+        pb.revoke(t.get("lease"))
+        if status=="completed" and not any(e.get("kind")=="ghost-max" for e in evidence):
+            status="failed"
+            kw["error"]="OpenCode returned text without actual Ghost Max tool evidence."
+        if status=="completed":
+            files=self._requested_files(t.get("objective",""))
+            if files is not None:
+                t["artifact_verification"]=files
+                if files["missing"]:
+                    status="failed"
+                    kw["error"]="Operator reported completion but the requested Desktop output is missing: "+", ".join(files["missing"])
+        done=super()._finish(t,status,**kw)
+        if status!="completed" and done:
+            try:
+                import control_hold
+                if control_hold.foreground_active():mcp_ghost.abort_input("operator ended")
+            except Exception:pass
+            self._interrupt(t)
+        return done
+    def status(self,task_id=None,owner=None):
+        with self.lock:
+            items=[t for t in self.tasks.values() if owner is None or t["owner"]==owner]
+            if task_id:
+                matches=[t for t in items if t["id"]==task_id]
+                if not matches: raise CodingError("Unknown operator task")
+                return {"ok":True,"task":self._public(matches[0])}
+            return {"ok":True,"tasks":[self._public(t) for t in items[-12:]]}
+    def cancel(self,task_id="all",owner=None):
+        import peekaboo_bridge as pb
+        with self.lock:
+            hit=[t for t in self.tasks.values() if t["status"] in ("queued","running") and (owner is None or t["owner"]==owner) and (task_id=="all" or t["id"]==task_id)]
+            for t in hit: t["cancel"]=True; pb.revoke(t.get("lease"))
+        if hit:
+            import control_hold
+            if control_hold.foreground_active():
+                try:mcp_ghost.abort_input("operator cancelled")
+                except Exception:pass
+        for t in hit: self._finish(t,"cancelled",error="cancelled by user")
+        return {"ok":True,"cancelled":[self._public(t) for t in hit]}
 
 # ---------------------------------------------------------------------------
 # Action gate, log and routines
@@ -1477,6 +1624,8 @@ PROJECT_GIT = GitWorkspace(PROJECTS.root)
 ARTIFACTS = MaxArtifacts(PROJECTS.root,os.path.join(DATA_DIR,"max-artifacts"))
 CODING = CodingWorker(hub=HUB, actions=ACTIONS, project_registry=PROJECTS)
 gemini_live.CODING_WORKER = CODING
+OPERATOR = OperatorWorker(hub=HUB, actions=ACTIONS)
+gemini_live.OPERATOR_WORKER = OPERATOR
 
 
 MAX_URL = os.environ.get("GHOST_MAX_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -1513,6 +1662,7 @@ def _stop_workers(event):
     out = {"tasks": [t["id"] for t in gemini_live.TASKS.cancel("all", reason=why)],
            "routines": RUNNER.cancel_all(),
            "approvals_denied": len(ACTIONS.deny_pending(by="emergency stop"))}
+    OPERATOR.cancel()
     slow = {"chats": _interrupt_chats, "max": _stop_max, "project_coding": lambda: CODING.cancel("all"), "project_terminal": PROJECT_TOOLS.stop_all}
     results = {}
     threads = [threading.Thread(target=lambda k=k, fn=fn: results.__setitem__(k, fn()), daemon=True)
@@ -1532,6 +1682,9 @@ def _stop_workers(event):
 
 
 SAFETY.add_stop_handler(_stop_workers)
+SAFETY.add_busy_check(OPERATOR.busy)
+import control_hold
+SAFETY.add_takeover_check(control_hold.foreground_active)
 SAFETY.add_busy_check(gemini_live.TASKS.busy)
 SAFETY.add_busy_check(lambda:any(t["status"] in ("queued","running") for t in CODING.status().get("tasks",[])))
 SAFETY.add_busy_check(lambda: any(r.get("status") == "running" for r in RUNNER.recent()))
@@ -1871,11 +2024,20 @@ class Handler(BaseHTTPRequestHandler):
                     connectors=sum(1 for s in oc_request("GET",oc_location("/api/mcp"),timeout=6).get("data",[]) if isinstance(s.get("status"),dict) and s["status"].get("status")=="connected")
                 except Exception:online=False
                 return self.send_json(200,{"ok":True,"online":online,"version":service_info().get("version"),"models":models,"skills":skills,"connectors":connectors,"config":os.path.isfile(os.path.join(AGENT_DIR,"opencode.json"))})
+            if path == "/api/connector-catalog/details":
+                try:return self.send_json(200,CATALOG_SETUP.info((self.query().get("id") or [""])[0]))
+                except AppConnectorError as e:raise ApiError(400,str(e))
+            if path == "/api/connector-catalog":
+                try:return self.send_json(200,APP_CONNECTORS.public_catalog())
+                except AppConnectorError as e:raise ApiError(503,str(e))
             if path == "/api/app-connectors":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to manage connectors.")
                 try:return self.send_json(200,APP_CONNECTORS.status())
                 except AppConnectorError as e:raise ApiError(400,str(e))
+            if path == "/api/max-skills":
+                try:return self.send_json(200,SKILL_IMPORTS.public_skills())
+                except SkillImportError as e:raise ApiError(503,str(e))
             if path == "/api/skills-import":
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to import local skills.")
@@ -1904,6 +2066,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live/tasks":
                 return self.send_json(200, {"ok": True, "tasks": gemini_live.TASKS.status(),
                                             "desktop_busy": desktop_lock.LOCK.busy()})
+            if path == "/api/operator/tasks":
+                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Operator diagnostics are local-only.")
+                return self.send_json(200,OPERATOR.status())
             if path == "/api/coding/status":
                 q = self.query()
                 tid = (q.get("task_id") or [None])[0]
@@ -2020,9 +2185,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(404,"Unknown project tool.")
                 except (ProjectError,ProjectToolError) as e:raise ApiError(400,str(e))
             if path=="/api/personality":
-                try:v=max_personalization.save_personality(self.read_json().get("personality"))
+                try:result=max_personalization.save_preferences(self.read_json())
                 except ValueError as e:raise ApiError(400,str(e))
-                return self.send_json(200,{"ok":True,"personality":v})
+                return self.send_json(200,result)
             if path.startswith("/api/artifacts/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Open Max on the Mac to access project files.")
                 try:return self.send_json(200,{"ok":True,**ARTIFACTS.post(path,self.read_json())})
@@ -2093,6 +2258,17 @@ class Handler(BaseHTTPRequestHandler):
                     invalidate_model_integrations_cache()
                     return self.send_json(200,{"ok":True})
                 raise ApiError(404,"Unknown OpenCode setup action")
+            if path == "/api/connector-catalog/action":
+                # The internet-facing Caddy route authenticates first. Restrict this path to
+                # same-origin JSON requests and an allowlisted provider, never custom MCP URLs.
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin") != "http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):
+                    raise ApiError(403,"Open Max directly to manage connectors.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
+                body=self.read_json()
+                if body.get("action") in ("configure","authorize","restart","reconnect","disconnect","forget") and (gemini_live.TASKS.busy() or desktop_lock.LOCK.busy()):raise ApiError(409,"Wait for the active task to finish.")
+                try:return self.send_json(200,CATALOG_SETUP.action(body))
+                except (AppConnectorError,OSError,subprocess.TimeoutExpired) as e:raise ApiError(400,str(e) if isinstance(e,AppConnectorError) else "Connector action did not finish.")
             if path.startswith("/api/app-connectors/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to manage connectors.")
@@ -2102,6 +2278,31 @@ class Handler(BaseHTTPRequestHandler):
                     if path=="/api/app-connectors/action":return self.send_json(200,APP_CONNECTORS.existing_action(body.get("server"),body.get("action")))
                     raise ApiError(404,"Unknown connector action")
                 except AppConnectorError as e:raise ApiError(400,str(e))
+            if path in ("/api/max-skills/create","/api/max-skills/reload"):
+                remote=getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1"
+                if remote and (self.headers.get("Origin") != "http://127.0.0.1:"+str(PORT) or self.headers.get("Sec-Fetch-Site") not in ("same-origin","none")):
+                    raise ApiError(403,"Open Max directly to create skills.")
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):raise ApiError(415,"JSON required.")
+                body=self.read_json()
+                if not isinstance(body,dict) or body.get("confirmed") is not True:raise ApiError(400,"Confirm this skill action.")
+                def skill_reload_idle():
+                    with CODING.lock:
+                        coding=any(t["status"] in ("queued","running") for t in CODING.tasks.values())
+                    return not (coding or OPERATOR.busy() or HUB.busy_sessions() or gemini_live.TASKS.busy() or desktop_lock.LOCK.busy() or SAFETY.status().get("automation_active"))
+                try:
+                    if path.endswith("/reload"):
+                        if not skill_reload_idle():raise ApiError(409,"Wait for current OpenCode tasks to finish before reloading skills.")
+                        oc_request("POST",oc_location("/api/location/reload"),timeout=35)
+                        return self.send_json(200,SKILL_IMPORTS.public_skills())
+                    result=SKILL_IMPORTS.create_skill(body)
+                    if not result.get("visible") and skill_reload_idle():
+                        try:
+                            oc_request("POST",oc_location("/api/location/reload"),timeout=35)
+                            result["visible"]=result["name"] in SKILL_IMPORTS._catalog()
+                        except Exception:
+                            pass # A successfully saved skill remains valid; report pending discovery.
+                    return self.send_json(200,result)
+                except SkillImportError as e:raise ApiError(400,str(e))
             if path.startswith("/api/skills-import/"):
                 if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway") == "1":
                     raise ApiError(403,"Open Max on the Mac to import local skills.")
@@ -2172,6 +2373,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(st, ok=True))
             if path.startswith("/api/live/tasks"):
                 return self.api_live_tasks(path)
+            if path == "/api/operator/tasks/submit":
+                if getattr(self,"is_public",False) or self.headers.get("X-Max-Public-Gateway")=="1":raise ApiError(403,"Operator diagnostics are local-only.")
+                body=self.read_json()
+                try:return self.send_json(200,OPERATOR.submit(body.get("objective"),"local-operator"))
+                except CodingError as e:raise ApiError(400,str(e))
             if path == "/api/coding/submit":
                 body = self.read_json()
                 try:
@@ -2547,7 +2753,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "sessionID is required")
         if not isinstance(text, str) or not text.strip():
             raise ApiError(400, "text is required")
-        prompt = text + chat_context(sid)
+        prompt = text + chat_context(sid) + max_personalization.voice_guidance()
         res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
                          {"text": prompt}, timeout=60)
         MEMORY.add_turn("chat", sid, "user", text)

@@ -726,6 +726,7 @@
     safety.stopped = !!s.stopped;
     safety.busy = !!s.busy;
     safety.lastStop = stopSummary(s.last_stop);
+    window.dispatchEvent(new CustomEvent("max:desktop-activity",{detail:{busy:!!s.busy,stopped:!!s.stopped,running:s.running||null}}));
     stopBtn.classList.toggle("gx-estop-on", safety.stopped);
     stopBtn.classList.toggle("gx-estop-busy", safety.busy && !safety.stopped);
     stopBtn.querySelector(".gx-estop-label").textContent = safety.stopped ? "Resume Max" : "Stop";

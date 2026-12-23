@@ -11,9 +11,11 @@ framing is also accepted for compatibility).
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
+from pathlib import Path
 import socket
 import struct
 import subprocess
@@ -22,6 +24,7 @@ import tempfile
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HOME = os.path.expanduser("~")
@@ -1160,12 +1163,43 @@ def _stopped_error():
     return None
 
 
+# A user-owned foreground must never execute an old click when given back.
+# Keep the current tool call waiting, without acquiring the input lock.
+def _wait_for_foreground_control(check_job=None, timeout=90):
+    import control_hold
+    if not control_hold.held():
+        return False
+    deadline = time.monotonic() + timeout
+    while control_hold.held():
+        if check_job is not None:
+            check_job()
+        st = safety_state(timeout=1.5)
+        if not st or st.get("stopped") is not False:
+            raise ToolError("Desktop control request cancelled: Max stopped or safety unavailable.")
+        if time.monotonic() >= deadline:
+            raise ToolError("Waiting for Give Control timed out. No desktop action was executed.")
+        time.sleep(0.25)
+    if check_job is not None:
+        check_job()
+    st = safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False:
+        raise ToolError("Max stopped or safety unavailable. No desktop action was executed.")
+    return True
+
 def run_tool(name, args, source="agent"):
     """Run one tool through the approval gate. Raises ToolError when blocked."""
     tool = TOOLS_BY_NAME.get(name)
     if not tool:
         raise ToolError("unknown tool: " + name)
-    args = args or {}
+    args = dict(args or {})
+    foreground = {"click","click_text","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_focus_tab","chrome_close_tab"}
+    if name in foreground and not (name=="window" and str(args.get("action","")).lower() in ("list","ls","windows")):
+        if _wait_for_foreground_control():
+            raise ToolError("User gave Max control. Re-observe the actual target window now and continue the authorized task with a fresh action; the previous action was NOT executed.")
+    if name == "peekaboo_click_ui":
+        import peekaboo_bridge as pb
+        found=pb.target_info(args["job"],args["target"])
+        args["verified_label"]=found["app"]+": "+found["label"]
     be = backend()
     try:
         rec = be.begin(name, args, source)
@@ -1201,9 +1235,13 @@ def run_tool(name, args, source="agent"):
             if control_hold.held(): raise ToolError(control_hold.block_message())
             timing["exec_start"] = time.time()
             timing["lock_wait_ms"] = int((timing["exec_start"] - t_wait) * 1000)
+            fg=source.startswith("ghost-operator-job:")
+            if fg:control_hold.begin_foreground()
             try:
+                if fg and control_hold.held():raise ToolError(control_hold.block_message())
                 result = tool["handler"](args)
             finally:
+                if fg:control_hold.end_foreground()
                 timing["exec_end"] = time.time()
     except Exception as e:
         try:
@@ -1707,7 +1745,118 @@ def t_install_chrome_extension(args):
     return install_from_store(ext_id)
 
 
+
+# Native Chrome tab inventory through the browser's own Apple Events interface.
+# Never execute arbitrary JavaScript or return unrelated tab information to a model.
+_CHROME_TAB_INVENTORY = """
+function run() {
+  const app=Application("Google Chrome");
+  if(!app.running())return JSON.stringify({running:false,tabs:[]});
+  const out=[];
+  for(const win of app.windows()){
+    const tabs=win.tabs(), active=win.activeTabIndex();
+    for(let i=0;i<tabs.length;i++){
+      const t=tabs[i];
+      out.push({window_id:String(win.id()),tab_id:String(t.id()),index:i+1,
+                active:i+1===active,title:String(t.title()||""),url:String(t.url()||"")});
+    }
+  }
+  return JSON.stringify({running:true,tabs:out});
+}"""
+_CHROME_TAB_ACTION = """
+function run(argv) {
+  const x=JSON.parse(argv[0]), app=Application("Google Chrome");
+  if(!app.running())return JSON.stringify({ok:false,error:"Chrome is not running"});
+  for (const w of app.windows()) {
+    if (String(w.id())!==x.window_id)continue;
+    const tabs=w.tabs();
+    for (let i=0;i<tabs.length;i++) {
+      const t=tabs[i];
+      if(String(t.id())!==x.tab_id)continue;
+      if(String(t.url()||"")!==x.url || String(t.title()||"")!==x.title)
+        return JSON.stringify({ok:false,error:"Tab changed; search again"});
+      if(x.action==="close") { t.close(); return JSON.stringify({ok:true}); }
+      w.activeTabIndex=i+1;
+      w.index=1;
+      app.activate();
+      return JSON.stringify({ok:true});
+    }
+  }
+  return JSON.stringify({ok:false,error:"Tab is no longer present; search again"});
+}"""
+
+def _chrome_script(script, payload=None):
+    cmd=["/usr/bin/osascript","-l","JavaScript","-e",script]
+    if payload is not None:
+        cmd += ["--",json.dumps(payload,ensure_ascii=False)]
+    try:
+        r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=8,check=False)
+    except subprocess.TimeoutExpired:
+        raise ToolError("Chrome tab access timed out. Check macOS Automation permission; do not guess a tab.")
+    if r.returncode:
+        # Do not expose AppleScript's raw output; it can include page contents.
+        raise ToolError("Chrome tab access unavailable. Check macOS Automation permission; do not guess a tab.")
+    try:return json.loads(r.stdout)
+    except (ValueError,TypeError):raise ToolError("Invalid Chrome tab response")
+
+def _chrome_identity(row):
+    return hashlib.sha256(json.dumps([str(row.get("window_id")),str(row.get("tab_id")),row.get("url",""),row.get("title","")],ensure_ascii=False).encode()).hexdigest()
+
+def _chrome_host(row):
+    try:return (urllib.parse.urlsplit(row.get("url","")).hostname or "").lower()
+    except (TypeError,ValueError):return ""
+
+def _chrome_protected(row):
+    host=_chrome_host(row)
+    try:scheme=urllib.parse.urlsplit(row.get("url","")).scheme
+    except ValueError:return True
+    # Never operate on the Max control page, local service, authentication,
+    # browser settings or a tunnel that could be the Max operator itself.
+    return (scheme not in ("http","https") or not host or host in
+            {"localhost","127.0.0.1","::1","max.cloudgpu.space","max.cloudgpu.site"} or
+            host.endswith((".ngrok-free.dev",".ngrok-free.app",".trycloudflare.com",".ts.net")))
+
+def t_chrome_find_tabs(args):
+    query=str_arg(args,"query","").strip().casefold()
+    if len(query)<2 or len(query)>200:
+        raise ToolError("Provide a targeted website/domain or tab title (e.g. youtube.com).")
+    result=_chrome_script(_CHROME_TAB_INVENTORY)
+    rows=[]
+    for t in result.get("tabs",[]):
+        host=_chrome_host(t);title=str(t.get("title",""))
+        if query not in host.casefold() and query not in title.casefold():continue
+        rows.append({"window_id":str(t["window_id"]),"tab_id":str(t["tab_id"]),"tab_token":_chrome_identity(t),
+                     "title":title[:160],"host":host,"active":bool(t.get("active")),"protected":_chrome_protected(t)})
+    return {"ok":True,"running":bool(result.get("running")),"match_count":len(rows),"matches":rows[:25],
+            "note":"Search covers all Chrome windows, including inactive tabs. No audio-playing status is available. Do not close a protected or ambiguous tab."}
+
+def _chrome_exact_action(args,action):
+    wid=str_arg(args,"window_id","");tid=str_arg(args,"tab_id","");token=str_arg(args,"tab_token","")
+    if not wid or not tid or not re.fullmatch(r"[0-9a-f]{64}",token):
+        raise ToolError("Run chrome_find_tabs first and use its exact window_id, tab_id and tab_token.")
+    snap=_chrome_script(_CHROME_TAB_INVENTORY)
+    row=next((t for t in snap.get("tabs",[]) if str(t.get("window_id"))==wid and str(t.get("tab_id"))==tid),None)
+    if not row or _chrome_identity(row)!=token:raise ToolError("Tab changed or disappeared; search again. No action taken.")
+    if _chrome_protected(row):raise ToolError("Max, local, authentication and other protected browser tabs cannot be acted on.")
+    halted=_stopped_error()
+    if halted:raise halted
+    result=_chrome_script(_CHROME_TAB_ACTION,{**row,"action":action})
+    if not result.get("ok"):raise ToolError(result.get("error","Chrome refused the tab action"))
+    after=_chrome_script(_CHROME_TAB_INVENTORY).get("tabs",[])
+    current=next((t for t in after if str(t.get("tab_id"))==tid),None)
+    verified=(current is None) if action=="close" else bool(current and current.get("active"))
+    if not verified:raise ToolError("Could not verify the requested Chrome tab action; do not claim completion.")
+    return {"ok":True,"action":action,"tab_id":tid,"host":_chrome_host(row),"verified":True}
+
+def t_chrome_focus_tab(args):return _chrome_exact_action(args,"focus")
+def t_chrome_close_tab(args):return _chrome_exact_action(args,"close")
+
+_CHROME_TAB_ARGS={"type":"object","properties":{"window_id":{"type":"string"},"tab_id":{"type":"string"},"tab_token":{"type":"string"}},"required":["window_id","tab_id","tab_token"],"additionalProperties":False}
 CHROME_TOOLS = [
+    {"name":"chrome_find_tabs","description":"Search every open Chrome window for a website/domain or tab-title query, including inactive tabs. Call first when user wants a particular browser tab, e.g. YouTube. Returns matching tab IDs and safe identity tokens only; not screenshots or unrelated tabs. If there is exactly one match, do not ask the user to point at it.",
+     "inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Target domain or tab title, e.g. youtube.com"}},"required":["query"],"additionalProperties":False},"handler":t_chrome_find_tabs},
+    {"name":"chrome_focus_tab","description":"Focus precisely the matching Chrome tab returned by chrome_find_tabs. Pass its exact IDs and token. Never guess indices or select protected tabs. Verifies active tab after action.","inputSchema":_CHROME_TAB_ARGS,"handler":t_chrome_focus_tab},
+    {"name":"chrome_close_tab","description":"Close one exact Chrome tab, only when the user explicitly asked to close it. First search with chrome_find_tabs, and if a unique intended match use its IDs and token. Multiple matches require disambiguation. Refuses stale/protected targets and verifies tab disappeared.","inputSchema":_CHROME_TAB_ARGS,"handler":t_chrome_close_tab},
     {
         "name": "install_chrome_extension",
         "description": (
@@ -1731,6 +1880,185 @@ CHROME_TOOLS = [
 TOOLS.extend(CHROME_TOOLS)
 TOOLS_BY_NAME.update({t["name"]: t for t in CHROME_TOOLS})
 
+def t_peekaboo_find_ui(args):
+    import peekaboo_bridge as pb
+    return pb.find(args["job"],args["app"],args["query"],args.get("window_id"))
+
+def t_peekaboo_click_ui(args):
+    import peekaboo_bridge as pb
+    def check():
+        state=safety_state(timeout=1.5)
+        if not state or state.get("stopped") is not False:
+            raise ToolError("Native input safety state unavailable or stopped")
+    return pb.click(args["job"],args["target"],check)
+
+PEEKABOO_TOOLS=[
+    {"name":"peekaboo_find_ui","description":"Search the named app's accessibility tree across its open windows (including inactive browser tabs), returning matching actionable elements and exact target tokens. Narrow the query if ambiguous. No UI mutation.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"app":{"type":"string"},"query":{"type":"string"},"window_id":{"type":"string"}},"required":["job","app","query"],"additionalProperties":False},"handler":t_peekaboo_find_ui},
+    {"name":"peekaboo_click_ui","description":"Click one unique freshly located native accessibility element via Max's Peekaboo bridge. Ghost approval, stop and focus safety apply. Never guess targets; re-observe after action.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"target":{"type":"string"}},"required":["job","target"],"additionalProperties":False},"handler":t_peekaboo_click_ui},
+]
+TOOLS.extend(PEEKABOO_TOOLS)
+TOOLS_BY_NAME.update({t["name"]:t for t in PEEKABOO_TOOLS})
+
+
+
+# Dedicated job-scoped Ghost Max computer engine; selected OpenCode model operates it.
+GHOST_TASK_NAMES=("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","click_text","click","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_find_tabs","chrome_focus_tab","chrome_close_tab","wait")
+GHOST_TASK_READ=frozenset(("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","chrome_find_tabs","wait"))
+GHOST_TASK_TARGET=frozenset(("click_text","click","move_pointer","drag","scroll","type_text","press_key"))
+GHOST_TASK_PROTECTED=("max os","ghost max","ghost-max","ghost operator","chatgpt","keychain","passwords","terminal","script editor","automator")
+def _ghost_same_app(expected,observed):
+    aliases={"chrome":"google chrome","com.google.chrome":"google chrome","com.apple.finder":"finder","com.apple.textedit":"textedit","com.apple.safari":"safari"}
+    a=str(expected or "").strip().casefold();b=str(observed or "").strip().casefold()
+    return bool(a and b and aliases.get(a,a)==aliases.get(b,b))
+
+def _ghost_window(app=""):
+    """Only the actual frontmost app's visible layer-zero window, never background text."""
+    st,wins=windows_data("",False)
+    front=str(st.get("frontmost") or "")
+    if not front or (app and not _ghost_same_app(app,front)):raise ToolError("Target app is not frontmost. Focus "+(app or "the named app")+" and re-observe.")
+    if any(x in front.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
+    valid=[w for w in wins if _ghost_same_app(w.get("app"),front)]
+    return front,valid[0] if valid else None
+
+def _ghost_bounds(w,require=True):
+    if not w:
+        if require:raise ToolError("No visible target window. Open a real app window first (Finder: open_app with target ~/Desktop, or choose the requested folder).")
+        return None
+    return [float(w[k]) for k in ("x","y","w","h")]
+
+def _inside(bounds,x,y):
+    return bounds[0]<=x<bounds[0]+bounds[2] and bounds[1]<=y<bounds[1]+bounds[3]
+
+def _ghost_clip(bounds,region):
+    if not region:return bounds
+    x,y,w,h=map(float,region);a,b,c,d=bounds
+    left=max(x,a);top=max(y,b);right=min(x+w,a+c);bottom=min(y+h,b+d)
+    if right<=left or bottom<=top:raise ToolError("Requested region is outside the verified target window. Re-observe the actual app.")
+    return [left,top,right-left,bottom-top]
+
+def _ghost_save_screenshot(args):
+    import peekaboo_bridge as leases
+    import control_hold
+    job=args.get("job");data=leases.lease(job);objective=str(data.get("objective",""))
+    app=str(args.get("app","")).strip();target=str(args.get("path","")).strip()
+    if not app or not target:raise ToolError("Provide the verified report app and explicitly requested PNG path.")
+    if not re.search(r"(?i)\b(screenshot|screen capture)\b",objective):raise ToolError("The authorized task did not request a screenshot file.")
+    if not target.startswith("~/Desktop/"):raise ToolError("Use the explicitly requested folder on Desktop, e.g. ~/Desktop/Folder/Proof.png.")
+    parts=target[len("~/Desktop/"):].split("/")
+    if len(parts)!=2 or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,120}",x) or x in (".","..") for x in parts) or not parts[1].lower().endswith(".png"):
+        raise ToolError("Destination must be an explicit PNG inside one named Desktop folder.")
+    if any(part.casefold() not in objective.casefold() for part in parts):raise ToolError("Folder and PNG filename must both be explicitly requested in the task.")
+    desktop=Path(HOME)/"Desktop";parent=desktop/parts[0];dest=parent/parts[1]
+    if not parent.is_dir() or parent.is_symlink() or parent.resolve().parent!=desktop.resolve():raise ToolError("Create and verify the requested Desktop folder in Finder first.")
+    if dest.exists() or dest.is_symlink():raise ToolError("Screenshot file already exists; not overwritten.")
+    st=safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False or control_hold.held():raise ToolError("Max does not currently own the requested desktop input.")
+    front,w=_ghost_window(app);bounds=_ghost_bounds(w);obs=data.get("ghost_observation") or {}
+    if not _ghost_same_app(obs.get("app"),front) or obs.get("bounds")!=bounds or time.time()-float(obs.get("at",0))>45:raise ToolError("Observe the actual completed report window before saving proof.")
+    fd,tmp=tempfile.mkstemp(prefix="max-proof-",suffix=".png",dir="/tmp");os.close(fd)
+    try:
+        res=need_ok(daemon({"cmd":"screenshot","path":tmp,"region":bounds,"cursor":True},timeout=60),"Screenshot failed")
+        size=png_size(tmp)
+        if not size:raise ToolError("Screenshot did not produce a readable PNG.")
+        current,w2=_ghost_window(app)
+        if _ghost_bounds(w2)!=bounds:raise ToolError("Report window changed during capture. Re-observe it.")
+        leases.lease(job)
+        st=safety_state(timeout=1.5)
+        if not st or st.get("stopped") is not False or control_hold.held():raise ToolError("Screen evidence capture cancelled.")
+        # An exclusive no-follow save preserves existing files and avoids path redirection.
+        out=os.open(str(dest),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            with os.fdopen(out,"wb") as f,open(tmp,"rb") as source:
+                f.write(source.read())
+            if not png_size(dest):raise ToolError("Saved file is not a readable PNG.")
+        except Exception:
+            try:dest.unlink()
+            except OSError:pass
+            raise
+        current=leases.lease(job);leases.update(job,{"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":"save_screenshot","app":front,"status":"verified PNG saved","file":target}]})
+        return {"ok":True,"file":target,"width":size[0],"height":size[1],"bytes":dest.stat().st_size,"verified":True}
+    finally:
+        try:os.unlink(tmp)
+        except OSError:pass
+
+def _ghost_task(name,args):
+    import peekaboo_bridge as leases
+    import control_hold
+    job=args.get("job");data=leases.lease(job);actual=dict(args);actual.pop("job",None)
+    st=safety_state(timeout=1.5)
+    if not st or st.get("stopped") is not False:raise ToolError("Max stopped or safety unavailable; no action executed.")
+    read=name in GHOST_TASK_READ or name=="window" and str(actual.get("action","")).lower() in ("list","ls","windows")
+    if not read and control_hold.held():
+        if _wait_for_foreground_control(lambda: leases.lease(job)):
+            leases.update(job,{"ghost_observation":{}})
+            raise ToolError("User gave Max control. Re-observe the actual target window with get_ocr or screenshot, then continue the authorized task. The previous action was NOT executed.")
+    app=str(actual.get("app","")).strip()
+    if app and any(x in app.casefold() for x in GHOST_TASK_PROTECTED):raise ToolError("Protected control or credential application.")
+    if name=="open_app" and not app:raise ToolError("Name the application explicitly before opening a target.")
+    # A bare Finder activation leaves zero Finder windows. Open a real folder
+    # window, at Desktop when explicitly requested, instead of OCR-ing Chrome.
+    if name=="open_app" and _ghost_same_app(app,"Finder") and not actual.get("target"):
+        _,wins=windows_data("Finder",False)
+        if not any(_ghost_same_app(w.get("app"),"Finder") for w in wins):
+            actual["target"]="~/Desktop" if "desktop" in str(data.get("objective","")).casefold() else "~"
+    observed=None;bounds=None
+    if name in ("get_ocr","screenshot","inspect_at"):
+        observed,w=_ghost_window(app)
+        bounds=_ghost_bounds(w)
+        if name in ("get_ocr","screenshot"):
+            actual["region"]=_ghost_clip(bounds,actual.get("region"))
+        elif not _inside(bounds,float(actual.get("x",-10000)),float(actual.get("y",-10000))):
+            raise ToolError("The inspection point is outside the verified foreground app window.")
+    if not read and name in GHOST_TASK_TARGET:
+        if not app:raise ToolError("Specify the actual target app and verify its window first.")
+        obs=data.get("ghost_observation") or {}
+        observed,w=_ghost_window(app);bounds=_ghost_bounds(w)
+        if not _ghost_same_app(obs.get("app"),observed) or obs.get("bounds")!=bounds or time.time()-float(obs.get("at",0))>45:
+            raise ToolError("Target window changed or observation is stale. Focus "+app+" and get fresh window-scoped OCR/screenshot; do not repeat the previous click.")
+        if name=="click_text":
+            actual["region"]=_ghost_clip(bounds,actual.get("region"))
+            offset=actual.get("offset")
+            if offset and any(abs(float(v))>12 for v in offset):raise ToolError("Use a verified coordinate inside the target window instead of a large text offset.")
+        if name in ("click","move_pointer","scroll"):
+            if name=="scroll" and ("x" not in actual or "y" not in actual):
+                actual["x"]=bounds[0]+bounds[2]/2;actual["y"]=bounds[1]+bounds[3]/2
+            if not _inside(bounds,float(actual.get("x",-10000)),float(actual.get("y",-10000))):raise ToolError("Point is outside the target app window. Choose a fresh point inside it.")
+        if name=="drag":
+            if not all(_inside(bounds,float(actual.get(x,-10000)),float(actual.get(y,-10000))) for x,y in (("from_x","from_y"),("to_x","to_y"))):raise ToolError("Drag points must be inside the verified target window.")
+        if app.casefold() in ("google chrome","chrome") and name=="click_text" and str(actual.get("text","")).strip().casefold() in ("search","tab search"):
+            raise ToolError("Use fresh OCR coordinates inside the actual webpage search box, not Chrome Tab Search or address bar.")
+    result=run_tool(name,actual,source="ghost-operator-job:"+job[:8])
+    current=leases.lease(job);changes={"evidence":current.get("evidence",[])[-30:]+[{"kind":"ghost-max","tool":name,"app":app or observed,"status":"result returned"}]}
+    if name in ("get_ocr","screenshot","inspect_at"):
+        try:
+            after,w2=_ghost_window(observed)
+            if _ghost_bounds(w2)==bounds:changes["ghost_observation"]={"app":after,"bounds":bounds,"at":time.time()}
+            else:changes["ghost_observation"]={}
+        except Exception:changes["ghost_observation"]={}
+    elif not read and name!="move_pointer":changes["ghost_observation"]={}
+    if name in ("open_app","focus_app") and isinstance(result,dict):
+        for _ in range(5):
+            try:
+                after,w2=_ghost_window(app)
+                if w2:break
+            except ToolError:pass
+            time.sleep(.25)
+        else:result.update({"focus_verified":False,"next":"No verified target window. Open the requested folder/window or focus the app, then observe. Never click background apps."})
+        if not result.get("next"):result.update({"focus_verified":True,"window":w2.get("title"),"bounds":_ghost_bounds(w2)})
+    leases.update(job,changes)
+    return result
+
+def _make_ghost_task_tool(name):
+    src=TOOLS_BY_NAME[name];schema=json.loads(json.dumps(src["inputSchema"]));schema.setdefault("properties",{})["job"]={"type":"string","description":"Active operator job lease from the user task."};schema.setdefault("required",[]).append("job")
+    if name in GHOST_TASK_TARGET and "app" not in schema["required"]:schema["required"].append("app")
+    if name in ("get_ocr","screenshot","inspect_at"):
+        schema["properties"]["app"]={"type":"string","description":"Optional expected frontmost app. Observation is restricted to its actual visible window."}
+
+    return {"name":"ghost_task_"+name,"description":"Ghost Max real cursor/desktop tool: "+src["description"],"inputSchema":schema,"handler":lambda args:_ghost_task(name,args)}
+GHOST_OPERATOR_TOOLS=[_make_ghost_task_tool(n) for n in GHOST_TASK_NAMES]
+GHOST_OPERATOR_TOOLS.append({"name":"ghost_task_save_screenshot","description":"Save an actual PNG of the currently verified report app window to the explicitly requested named Desktop folder and filename. Never overwrites. Observe the window first; requires task lease, app and ~/Desktop/Folder/Proof.png path.","inputSchema":{"type":"object","properties":{"job":{"type":"string"},"app":{"type":"string"},"path":{"type":"string"}},"required":["job","app","path"],"additionalProperties":False},"handler":_ghost_save_screenshot})
+
+TOOLS.extend(GHOST_OPERATOR_TOOLS);TOOLS_BY_NAME.update({t["name"]:t for t in GHOST_OPERATOR_TOOLS})
 
 # ---------------------------------------------------------------------------
 # MCP protocol

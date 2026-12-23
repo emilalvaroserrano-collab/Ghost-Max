@@ -1,0 +1,452 @@
+[
+  {
+    "id": "google-calendar",
+    "name": "Google Calendar",
+    "description": "Manage your schedule, events and meetings.",
+    "category": "Productivity",
+    "color": "#4285f4",
+    "mark": "31",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-gmail",
+    "name": "Gmail",
+    "description": "Search email, summarize threads and draft replies.",
+    "category": "Communication",
+    "color": "#db4437",
+    "mark": "M",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-drive",
+    "name": "Google Drive",
+    "description": "Search, read and manage your Drive files.",
+    "category": "Productivity",
+    "color": "#0f9d58",
+    "mark": "▲",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-sheets",
+    "name": "Google Sheets",
+    "description": "Analyze and update spreadsheets.",
+    "category": "Data",
+    "color": "#188038",
+    "mark": "▦",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "description": "Search and update your workspace, notes and databases.",
+    "category": "Productivity",
+    "color": "#292929",
+    "mark": "N",
+    "docs": "https://developers.notion.com/guides/mcp/get-started-with-mcp"
+  },
+  {
+    "id": "slack",
+    "name": "Slack",
+    "description": "Search channels, messages and collaborate with your team.",
+    "category": "Communication",
+    "color": "#611f69",
+    "mark": "✣",
+    "docs": "https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/"
+  },
+  {
+    "id": "canva",
+    "name": "Canva",
+    "description": "Create, search, edit and export designs.",
+    "category": "Design",
+    "color": "#00a9ba",
+    "mark": "C",
+    "docs": "https://www.canva.dev/docs/apps/mcp/"
+  },
+  {
+    "id": "google-docs",
+    "name": "Google Docs",
+    "description": "Read, create and edit documents.",
+    "category": "Productivity",
+    "color": "#4285f4",
+    "mark": "≡",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-slides",
+    "name": "Google Slides",
+    "description": "Create and update presentations.",
+    "category": "Design",
+    "color": "#e9a81b",
+    "mark": "▣",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-chat",
+    "name": "Google Chat",
+    "description": "Read conversations and collaborate in spaces.",
+    "category": "Communication",
+    "color": "#188038",
+    "mark": "▰",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-tasks",
+    "name": "Google Tasks",
+    "description": "Manage your personal task lists.",
+    "category": "Productivity",
+    "color": "#4285f4",
+    "mark": "✓",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "google-people",
+    "name": "Google Contacts",
+    "description": "Search and manage contacts.",
+    "category": "Communication",
+    "color": "#4285f4",
+    "mark": "●",
+    "docs": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+  },
+  {
+    "id": "github",
+    "name": "GitHub",
+    "description": "Browse repositories, code, issues and pull requests.",
+    "category": "Developer",
+    "color": "#343434",
+    "mark": "GH",
+    "docs": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server"
+  },
+  {
+    "id": "linear",
+    "name": "Linear",
+    "description": "Work with issues, projects and engineering workflows.",
+    "category": "Productivity",
+    "color": "#6763d9",
+    "mark": "◩",
+    "docs": "https://linear.app/docs/mcp"
+  },
+  {
+    "id": "atlassian",
+    "name": "Jira / Confluence",
+    "description": "Find work items, project knowledge and documentation.",
+    "category": "Productivity",
+    "color": "#1867ed",
+    "mark": "◆",
+    "docs": "https://github.com/mcp/com.atlassian/atlassian-mcp-server"
+  },
+  {
+    "id": "cloudflare",
+    "name": "Cloudflare",
+    "description": "Work with Cloudflare developer tools and infrastructure.",
+    "category": "Developer",
+    "color": "#e47d22",
+    "mark": "☁",
+    "docs": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/"
+  },
+  {
+    "id": "vercel",
+    "name": "Vercel",
+    "description": "Inspect deployments, projects and platform documentation.",
+    "category": "Developer",
+    "color": "#333333",
+    "mark": "▲",
+    "docs": "https://vercel.com/docs/agent-resources/vercel-mcp"
+  },
+  {
+    "id": "figma",
+    "name": "Figma",
+    "description": "Inspect design files, components and visual context.",
+    "category": "Design",
+    "color": "#be4bf0",
+    "mark": "F",
+    "docs": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/"
+  },
+  {
+    "id": "openai-docs",
+    "name": "OpenAI Developer Docs",
+    "description": "Search official developer documentation and examples.",
+    "category": "Developer",
+    "color": "#343434",
+    "mark": "✳",
+    "docs": "https://developers.openai.com/learn/docs-mcp"
+  },
+  {
+    "id": "asana",
+    "name": "Asana",
+    "description": "Manage projects, tasks and team work.",
+    "category": "Productivity",
+    "color": "#e45c72",
+    "mark": "•••",
+    "docs": "https://developers.asana.com/docs/connecting-mcp-clients-to-asanas-v2-server"
+  },
+  {
+    "id": "hubspot",
+    "name": "HubSpot",
+    "description": "Work with CRM records, deals and marketing activities.",
+    "category": "Commerce",
+    "color": "#e96b39",
+    "mark": "●",
+    "docs": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server"
+  },
+  {
+    "id": "supabase",
+    "name": "Supabase",
+    "description": "Inspect your database and projects using read-only access.",
+    "category": "Data",
+    "color": "#28a775",
+    "mark": "ϟ",
+    "docs": "https://supabase.com/docs/guides/ai-tools/mcp"
+  },
+  {
+    "id": "neon",
+    "name": "Neon",
+    "description": "Inspect PostgreSQL projects and schema using read-only access.",
+    "category": "Data",
+    "color": "#179f7c",
+    "mark": "N",
+    "docs": "https://neon.com/docs/ai/neon-mcp-server"
+  },
+  {
+    "id": "intercom",
+    "name": "Intercom",
+    "description": "Search customer conversations, contacts and support information.",
+    "category": "Communication",
+    "color": "#1675e8",
+    "mark": "▤",
+    "docs": "https://developers.intercom.com/docs/guides/mcp"
+  },
+  {
+    "id": "datadog",
+    "name": "Datadog (US1)",
+    "description": "Explore logs, metrics and observability data.",
+    "category": "Developer",
+    "color": "#7447ae",
+    "mark": "D",
+    "docs": "https://docs.datadoghq.com/mcp_server/setup/"
+  },
+  {
+    "id": "paypal",
+    "name": "PayPal",
+    "description": "Manage supported merchant and invoice workflows.",
+    "category": "Commerce",
+    "color": "#235aa9",
+    "mark": "P",
+    "docs": "https://developer.paypal.com/ai-tools/mcp-server/"
+  },
+  {
+    "id": "sentry",
+    "name": "Sentry",
+    "description": "Find application errors, issues, and debugging context.",
+    "category": "Developer",
+    "color": "#6b4fcf",
+    "mark": "S",
+    "docs": "https://docs.sentry.io/ai/"
+  },
+  {
+    "id": "tavily",
+    "name": "Tavily",
+    "description": "Search, extract and research information from the web.",
+    "category": "Research",
+    "color": "#3978ee",
+    "mark": "T",
+    "docs": "https://docs.tavily.com/"
+  },
+  {
+    "id": "firecrawl",
+    "name": "Firecrawl",
+    "description": "Extract web pages, crawl sites and research sources.",
+    "category": "Research",
+    "color": "#ed712a",
+    "mark": "F",
+    "docs": "https://docs.firecrawl.dev/mcp-server/oauth"
+  },
+  {
+    "id": "perplexity",
+    "name": "Perplexity",
+    "description": "Search and research using cited web sources.",
+    "category": "Research",
+    "color": "#168a95",
+    "mark": "P",
+    "docs": "https://docs.perplexity.ai/docs/resources/changelog"
+  },
+  {
+    "id": "airtable",
+    "name": "Airtable",
+    "description": "Read and update bases, records and workflows.",
+    "category": "Data",
+    "color": "#d49e21",
+    "mark": "A",
+    "docs": "https://support.airtable.com/articles/9897799762-using-the-airtable-mcp-server"
+  },
+  {
+    "id": "zoom",
+    "name": "Zoom",
+    "description": "Access meeting and collaboration information you authorize.",
+    "category": "Communication",
+    "color": "#2477ef",
+    "mark": "Z",
+    "docs": "https://developers.zoom.us/docs/mcp/plug-ins-and-connectors/"
+  },
+  {
+    "id": "monday",
+    "name": "monday.com",
+    "description": "Manage boards, tasks and project dashboards.",
+    "category": "Productivity",
+    "color": "#ee5758",
+    "mark": "m",
+    "docs": "https://developer.monday.com/api-reference/docs/compatible-mcp-clients"
+  },
+  {
+    "id": "miro",
+    "name": "Miro",
+    "description": "Read and create interactive whiteboards.",
+    "category": "Design",
+    "color": "#c7a627",
+    "mark": "M",
+    "docs": "https://help.miro.com/hc/en-us/articles/31624733719058-What-are-MCP-Clients"
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "description": "Work with repositories, issues and merge requests.",
+    "category": "Developer",
+    "color": "#e46b2f",
+    "mark": "GL",
+    "docs": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/"
+  },
+  {
+    "id": "box",
+    "name": "Box",
+    "description": "Find and work with authorized files and folders.",
+    "category": "Productivity",
+    "color": "#176de8",
+    "mark": "box",
+    "docs": "https://developer.box.com/guides/box-mcp"
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist",
+    "description": "Create and organize tasks and projects.",
+    "category": "Productivity",
+    "color": "#d94638",
+    "mark": "✓",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "todoist-comms",
+    "name": "Todoist Comms",
+    "description": "Search and reply to team conversations.",
+    "category": "Communication",
+    "color": "#cc5243",
+    "mark": "TC",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "todoist-automations",
+    "name": "Todoist Automations",
+    "description": "Build and manage Todoist workflow automations (beta).",
+    "category": "Automation",
+    "color": "#ac5735",
+    "mark": "TA",
+    "docs": "https://developer.todoist.com/"
+  },
+  {
+    "id": "deepwiki",
+    "name": "DeepWiki",
+    "description": "Explore documentation for public source repositories.",
+    "category": "Developer",
+    "color": "#6549b5",
+    "mark": "DW",
+    "docs": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+  },
+  {
+    "id": "huggingface",
+    "name": "Hugging Face",
+    "description": "Search AI models, datasets, Spaces and documentation.",
+    "category": "Developer",
+    "color": "#b58d20",
+    "mark": "HF",
+    "docs": "https://huggingface.co/docs/hub/agents-mcp"
+  },
+  {
+    "id": "exa",
+    "name": "Exa",
+    "description": "Semantic web and code search with your Exa account.",
+    "category": "Research",
+    "color": "#3558cc",
+    "mark": "E",
+    "docs": "https://exa.ai/mcp"
+  },
+  {
+    "id": "apify",
+    "name": "Apify",
+    "description": "Run authorized data extraction and automation tools.",
+    "category": "Automation",
+    "color": "#0f926b",
+    "mark": "A",
+    "docs": "https://docs.apify.com/mcp"
+  },
+  {
+    "id": "composio",
+    "name": "Composio Connect",
+    "description": "Connect supported apps through Composio with separate account consent.",
+    "category": "Automation",
+    "color": "#7357ca",
+    "mark": "C",
+    "docs": "https://docs.composio.dev/docs/composio-connect"
+  },
+  {
+    "id": "shop",
+    "name": "Shop",
+    "description": "Discover products from Shopify merchants; checkout only on request.",
+    "category": "Commerce",
+    "color": "#6547d9",
+    "mark": "S",
+    "docs": "https://shopify.dev/docs/agents/shop-mcp"
+  },
+  {
+    "id": "microsoft-learn",
+    "name": "Microsoft Learn",
+    "description": "Search official Microsoft and Azure developer documentation.",
+    "category": "Developer",
+    "color": "#377edb",
+    "mark": "MS",
+    "docs": "https://learn.microsoft.com/en-us/training/support/mcp-developer-reference"
+  },
+  {
+    "id": "aws-knowledge",
+    "name": "AWS Knowledge",
+    "description": "Search official AWS documentation and architecture guidance.",
+    "category": "Developer",
+    "color": "#db8429",
+    "mark": "AWS",
+    "docs": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/registry-sync-records.html"
+  },
+  {
+    "id": "make",
+    "name": "Make",
+    "description": "Run and manage workflows within granted Make scopes.",
+    "category": "Automation",
+    "color": "#9648ce",
+    "mark": "M",
+    "docs": "https://developers.make.com/mcp-server/connect-using-oauth"
+  },
+  {
+    "id": "elevenlabs",
+    "name": "ElevenLabs",
+    "description": "Generate audio, speech, images or video using authorized credits.",
+    "category": "Media",
+    "color": "#303030",
+    "mark": "11",
+    "docs": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server"
+  },
+  {
+    "id": "context7",
+    "name": "Context7",
+    "description": "Find current, version-specific library documentation.",
+    "category": "Developer",
+    "color": "#333147",
+    "mark": "C7",
+    "docs": "https://context7.com/docs/howto/oauth"
+  }
+]

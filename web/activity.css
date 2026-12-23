@@ -122,3 +122,9 @@
 .gx-confirm-dontask{display:flex;align-items:center;gap:8px;font-size:13px;color:#ffc6d0;cursor:pointer;user-select:none}
 .gx-confirm-dontask[hidden]{display:none}
 .gx-confirm-dontask input{width:16px;height:16px;margin:0;accent-color:#ff9a48}
+
+.gx-model-pair { display:flex; flex-direction:column; gap:6px; flex:1 1 100%; min-width:0; }
+.gx-model-row { display:flex; align-items:center; gap:8px; min-width:0; }
+.gx-model-row > span { font-size:11px; color:#bda99d; flex:0 0 108px; }
+.gx-model-row .gx-model-select { flex:1 1 auto; min-width:0; max-width:100% !important; min-height:36px; }
+@media(max-width:760px){ .gx-model-row .gx-model-select {font-size:13px;min-height:40px;} }

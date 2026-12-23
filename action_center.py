@@ -15,12 +15,12 @@ from collections import OrderedDict
 
 READ_ONLY = frozenset({
     "computer_status", "list_windows", "list_apps", "screenshot", "get_ocr",
-    "inspect_at", "wait", "list_routines",
+    "inspect_at", "wait", "list_routines", "chrome_find_tabs", "peekaboo_find_ui",
     # Memory tools change Ghost's notes, not the desktop.
     "remember", "recall", "forget", "recent_conversation",
 })
 # Calls that only orchestrate other (individually gated) calls.
-META = frozenset({"run_routine", "stop_schedule", "delegate_coding", "coding_status", "coding_cancel"})
+META = frozenset({"ghost_task_save_screenshot", "run_routine", "stop_schedule", "delegate_coding", "coding_status", "coding_cancel"}) | frozenset("ghost_task_"+n for n in ("computer_status","list_windows","list_apps","screenshot","get_ocr","inspect_at","click_text","click","move_pointer","drag","scroll","type_text","press_key","window","open_app","focus_app","quit_app","chrome_find_tabs","chrome_focus_tab","chrome_close_tab","wait"))
 
 MODES = ("off", "risky", "all", "paused")
 MODE_HELP = {
@@ -127,6 +127,8 @@ def assess(tool, args, ctx=None):
         src = str(args.get("source", ""))
         kind = "an unpacked extension from " + src if src.startswith(("/", "~", ".")) or args.get("unpacked") else "Chrome extension " + src
         reasons.append("installs %s (extensions can read and change data on websites)" % kind[:120])
+    elif tool == "peekaboo_click_ui":
+        reasons.append("clicks an exact native accessibility element through Peekaboo: "+str(args.get("verified_label") or "")[:140])
     elif tool == "delegate_coding_edit":
         reasons.append("allows OpenCode to edit files in %s: %s" % (args.get("workspace", ""),
                                                                     str(args.get("objective", ""))[:120]))
@@ -152,6 +154,8 @@ def needs_approval(mode, level):
 
 def summarize(tool, args):
     a = args or {}
+    if tool == "peekaboo_click_ui":
+        return "Peekaboo click: "+str(a.get("verified_label") or "unknown target")[:120]
     if tool == "click_text":
         return 'click "%s"' % str(a.get("text", ""))[:80]
     if tool in ("click", "move_pointer", "inspect_at"):
@@ -364,7 +368,7 @@ class ActionCenter:
             return rec
 
         import control_hold
-        if control_hold.held():
+        if control_hold.held() and not tool.startswith("peekaboo_bg_"):
             rec.update(status="blocked", allowed=False, decision="user-control", error=control_hold.block_message())
             self._store(rec)
             return rec
