@@ -212,3 +212,12 @@ These run offline, but they need permission to open local ports. `e2e_safety.py`
 | `maxos/` | Optional local vision-model gateway ([README](maxos/README.md)) |
 
 For development notes, see [CLAUDE.md](CLAUDE.md) and [knowledge.md](knowledge.md).
+
+
+### Visible OpenCode sessions and native orb (v1.1.5)
+
+Max opens the actual OpenCode session in macOS Terminal using the session ID and the built-in mini client. No duplicate task prompt is sent. Foreground desktop jobs attach without requesting Terminal focus; the actual targeted app remains visible. Set `MAX_VISIBLE_TERMINAL=0` in the backend environment to opt out. The separate **OpenCode logs** pane is available on demand, including on the phone.
+
+For a coding workspace that uses the local Max model, run `python3 maxos/scripts/opencode_setup.py --project /path/to/project` to register the existing loopback model provider without changing the project default. The file remains local; reload the project OpenCode location when idle.
+
+Minimize the native workspace (or use Minimize to Max orb) to keep a small floating orb; click it to restore the same window and chat.

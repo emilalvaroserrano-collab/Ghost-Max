@@ -52,6 +52,7 @@ from project_ide import ProjectIDE
 from git_workspace import GitWorkspace, GitWorkspaceError
 from max_artifacts import MaxArtifacts, ArtifactError
 import max_personalization
+import visible_terminal
 from connector_auth_flow import CatalogSetup
 import safety
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -984,7 +985,7 @@ class CodingWorker:
     agent (edit denied); edit uses `build` and needs approval through ActionCenter first."""
 
     def __init__(self, hub=None, actions=None, oc_request_fn=None, allowed_workspace=None,
-                 poll_s=None, timeout_s=None, get_messages=None, create_session_fn=None, model_preference=None, project_registry=None):
+                 poll_s=None, timeout_s=None, get_messages=None, create_session_fn=None, model_preference=None, project_registry=None, visible_viewer=None):
         self.lock = threading.RLock()
         self.tasks = {}
         self.order = []
@@ -1001,6 +1002,7 @@ class CodingWorker:
         self._get_messages = get_messages or get_all_messages
         self._create_session = create_session_fn
         self._model_preference = model_preference or OPERATOR_MODELS
+        self._visible_viewer = visible_viewer
 
     # -- subscriptions / events ------------------------------------------------
     def subscribe(self, fn):
@@ -1171,6 +1173,9 @@ class CodingWorker:
             self.order.append(tid)
             self._prune()
         prompt = self._prompt_text(ws, objective, mode) + max_personalization.voice_guidance()
+        if self._visible_viewer:
+            view = self._visible_viewer(ws, session_id, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()))
+            self._add_progress(task, {"type":"terminal_view","text":"OpenCode Terminal viewer: "+view.get("state","unknown")})
         try:
             self._oc("POST", "/api/session/%s/prompt" % urllib.parse.quote(session_id, safe=""),
                      {"text": prompt}, timeout=30)
@@ -1477,6 +1482,10 @@ class OperatorWorker(CodingWorker):
             prompt="Authorized computer task: "+t["objective"]+"\nJob lease: "+t["lease"]+"\nUse only ghost-pointer_ghost_task_* tools with the lease on every call. Ghost Max is the real visible cursor and keyboard engine. Begin with the actual named app in the first step, open/focus it, verify frontmost window with computer_status and get_ocr. Use fresh OCR to identify the exact webpage or document field, not Chrome Tab Search. For labeled controls use click_text; for ambiguous controls use verified coordinates only. Re-observe after every action, type visible text progressively, and verify each task step. Do not use Peekaboo, shell, other agents, unrelated files or hidden browser automation. Do not claim results without actual Ghost tool evidence."
             prompt += "\nPlan the user's full sequence before acting. Skip repetitive narration between tool calls; the response stream already shows actual tool progress. Act, verify, then give a concise result. For each step, perform the shortest normal visible UI action, then verify its result. Do not endlessly scroll or re-read the same screen. If the target is missing, open/focus it once, inspect fresh window geometry, and choose a different verified method. Finder: when the user asks for Desktop, use open_app with app Finder and target ~/Desktop to make a real Finder window; confirm Desktop, then use Command+Shift+N (new folder), type the exact name and Return, and verify it exists. Use Command+T for a requested new Chrome tab, navigate to the actual requested webpage, locate the page search box with fresh OCR/AX, and type the query. TextEdit: Command+N, Shift+Command+T for plain text, progressive typing, Command+S and the save dialog; verify the actual file in Finder. When the objective explicitly asks to save a PNG screenshot, use ghost_task_save_screenshot on the verified report window and exact requested Desktop folder/file, then verify both files visibly. Cropped screenshot coordinates are local to the image: add its reported region origin; OCR center coordinates are already global screen points. Do not mark a multi-step task complete until the requested final artifact and final verification are observed. Report a precise partial result if blocked. If focus changes, never click coordinates from the previous app; re-focus and re-observe only while you own control. Respect Take Control and Stop at all times.\n"
             prompt += max_personalization.voice_guidance()
+            if self._visible_viewer:
+                view = self._visible_viewer(LOCATION, sid, front=False)
+                self._add_progress(t, {"type":"terminal_view","text":"OpenCode Terminal viewer: "+view.get("state","unknown")})
+            if t["cancel"]: self._interrupt(t); return
             self._oc("POST","/api/session/%s/prompt"%urllib.parse.quote(sid,safe=""),{"text":prompt},timeout=30)
             if t["cancel"]: self._interrupt(t); return
             self._run(t)
@@ -1622,9 +1631,9 @@ PROJECT_IMAGES = ProjectImages(PROJECTS.root,gemini_live.api_key,os.path.join(DA
 PROJECT_IDE = ProjectIDE(PROJECTS.root,os.path.join(DATA_DIR,"max-ide-context.json"))
 PROJECT_GIT = GitWorkspace(PROJECTS.root)
 ARTIFACTS = MaxArtifacts(PROJECTS.root,os.path.join(DATA_DIR,"max-artifacts"))
-CODING = CodingWorker(hub=HUB, actions=ACTIONS, project_registry=PROJECTS)
+CODING = CodingWorker(hub=HUB, actions=ACTIONS, project_registry=PROJECTS, visible_viewer=visible_terminal.show_session)
 gemini_live.CODING_WORKER = CODING
-OPERATOR = OperatorWorker(hub=HUB, actions=ACTIONS)
+OPERATOR = OperatorWorker(hub=HUB, actions=ACTIONS, visible_viewer=visible_terminal.show_session)
 gemini_live.OPERATOR_WORKER = OPERATOR
 
 
@@ -2754,6 +2763,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(text, str) or not text.strip():
             raise ApiError(400, "text is required")
         prompt = text + chat_context(sid) + max_personalization.voice_guidance()
+        view = visible_terminal.show_session(LOCATION, sid, front=not (OPERATOR.busy() or desktop_lock.LOCK.busy()))
+        log("OpenCode Terminal viewer: "+view.get("state","unknown"))
         res = oc_request("POST", "/api/session/%s/prompt" % urllib.parse.quote(sid, safe=""),
                          {"text": prompt}, timeout=60)
         MEMORY.add_turn("chat", sid, "user", text)

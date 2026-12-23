@@ -4,6 +4,7 @@
   opencode_setup.py            # add provider + set model (backups written first)
   opencode_setup.py --revert   # restore the backups
   opencode_setup.py --check    # show what is configured
+  opencode_setup.py --project /path/to/project   # add local provider without changing its default
 """
 
 import json
@@ -76,6 +77,42 @@ def apply():
     check()
 
 
+def setup_project(directory):
+    """Register only the existing loopback provider in an opted-in coding project."""
+    import os
+    import urllib.parse
+    path = Path(directory).expanduser().resolve()
+    if not path.is_dir():
+        sys.exit("Project directory not found")
+    if not PROJECT.exists():
+        sys.exit("Configure the Max agent provider first.")
+    provider=json.loads(PROJECT.read_text()).get("provider",{}).get("maxos")
+    if not isinstance(provider,dict):
+        sys.exit("Max local provider is not configured.")
+    options=provider.get("options",{})
+    url=urllib.parse.urlparse(options.get("baseURL",""))
+    if url.hostname not in ("localhost","127.0.0.1","::1") or url.username or url.password or options.get("apiKey")!="local":
+        sys.exit("Refusing to copy non-local provider credentials into a project.")
+    target=path/"opencode.json"
+    if target.is_symlink() or (path/"opencode.jsonc").exists():
+        sys.exit("Review existing project config; no files were changed.")
+    data=json.loads(target.read_text()) if target.exists() else {"$schema":"https://opencode.ai/config.json"}
+    existing=data.setdefault("provider",{}).get("maxos")
+    if existing is not None:
+        if existing==provider:print("Project provider already configured");return
+        sys.exit("Existing project maxos provider differs; no files were changed.")
+    backup(target)
+    data["provider"]["maxos"]=provider
+    import tempfile
+    fd,tmp=tempfile.mkstemp(dir=path,prefix=".opencode-maxos-")
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"w") as f:json.dump(data,f,indent=2);f.write("\n")
+        os.replace(tmp,target)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    print("Local Max provider registered; existing project default unchanged.")
+
 def revert():
     for path in (PROJECT, AGENT_MD):
         bak = path.with_name(path.name + ".bak-maxos")
@@ -87,4 +124,8 @@ def revert():
 
 if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"--revert": revert, "--check": check}.get(arg, apply)()
+    if arg == "--project":
+        if len(sys.argv)!=3:sys.exit("Pass one project directory")
+        setup_project(sys.argv[2])
+    else:
+        {"--revert": revert, "--check": check}.get(arg, apply)()

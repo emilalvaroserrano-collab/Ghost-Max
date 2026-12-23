@@ -38,7 +38,7 @@ async function poll(){if(polling||panel.hidden)return;polling=true;try{const tex
 if(!selected||!jobs.has(selected)){selected=choose()[0]?.id||text||""}
 const j=jobs.get(selected);if(j?.session_id){const sid=encodeURIComponent(j.session_id);const r=await Promise.allSettled([get("/api/session/"+sid+"/messages"),j.kind==="text"?get("/api/session/"+sid):Promise.resolve(null)]);if(r[0].status==="fulfilled")sessions.set(j.session_id,r[0].value.items||[]);else $("ocLogConnection").textContent="Waiting for OpenCode messages";if(r[1].status==="fulfilled"&&r[1].value){const q=r[1].value.data||{};if(q.model)j.model=q.model}}
 $("ocLogConnection").textContent="OpenCode event stream";render()}catch(e){$("ocLogConnection").textContent="Disconnected · retrying";}finally{polling=false}}
-function show(auto=false){if(auto&&(hiddenByUser||innerWidth<900))return;panel.hidden=false;app.classList.add("oc-log-open");$("ocLogToggle")?.setAttribute("aria-expanded","true");clearInterval(timer);timer=setInterval(poll,1800);poll();render()}
+function show(auto=false){if(auto)return;panel.hidden=false;app.classList.add("oc-log-open");$("ocLogToggle")?.setAttribute("aria-expanded","true");clearInterval(timer);timer=setInterval(poll,1800);poll();render()}
 function close(){hiddenByUser=true;panel.hidden=true;app.classList.remove("oc-log-open");$("ocLogToggle")?.setAttribute("aria-expanded","false");clearInterval(timer)}
 $("ocLogClose").onclick=close;$("ocLogToggle").onclick=()=>{if(panel.hidden){hiddenByUser=false;show()}else close()};
 document.querySelectorAll("[data-oc-log-open]").forEach(b=>b.onclick=()=>{hiddenByUser=false;show()});
@@ -49,5 +49,5 @@ window.addEventListener("max:session-event",e=>{const ev=e.detail||{},d=ev.data|
 window.addEventListener("max:session-changed",()=>{current();if(!panel.hidden)poll()});
 window.addEventListener("max:session-connection",e=>{if(!e.detail?.connected)$("ocLogConnection").textContent="Event stream reconnecting"});
 // Real event-triggered activity, no simulated execution.
-if(innerWidth>=1100)show(true);
+// Open the optional pane only from its explicit control.
 })();

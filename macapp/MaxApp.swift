@@ -22,11 +22,16 @@ struct MaxWebView: NSViewRepresentable {
         configuration.websiteDataStore = .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(context.coordinator,name:"maxOpenProject")
+        configuration.userContentController.add(context.coordinator,name:"maxMinimizeToOrb")
         // Remove the decorative outer frame only inside the native desktop window.
         let nativeLayout = """
         (() => { const style = document.createElement("style");
           style.textContent = `@media (hover:hover) { #app{padding:0!important;gap:0!important} #sidebar{border-radius:0!important;border-top:0!important;border-bottom:0!important;border-left:0!important} #app .main{border-radius:0!important;border-top:0!important;border-right:0!important;border-bottom:0!important;box-shadow:none!important} }`;
-          document.head.appendChild(style); })();
+          document.head.appendChild(style);
+          document.addEventListener("click", e => {
+            if (e.target.closest("#minimizeOrb")) { e.preventDefault(); e.stopImmediatePropagation(); window.webkit.messageHandlers.maxMinimizeToOrb.postMessage("minimize"); }
+          }, true);
+          })();
         """
         configuration.userContentController.addUserScript(WKUserScript(source:nativeLayout,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
         let view=WKWebView(frame:.zero,configuration:configuration)
@@ -70,9 +75,14 @@ struct MaxWebView: NSViewRepresentable {
         let onOpenProject:(String)->Void
         init(onOpenProject:@escaping (String)->Void){self.onOpenProject=onOpenProject}
         func userContentController(_ userContentController: WKUserContentController,didReceive message:WKScriptMessage){
-            guard message.name=="maxOpenProject",message.frameInfo.isMainFrame,
+            guard message.frameInfo.isMainFrame,
                 message.frameInfo.securityOrigin.host=="127.0.0.1",
-                message.frameInfo.securityOrigin.port==8765,
+                message.frameInfo.securityOrigin.port==8765 else {return}
+            if message.name=="maxMinimizeToOrb" {
+                DispatchQueue.main.async { MaxOrbController.shared.minimize(message.webView?.window) }
+                return
+            }
+            guard message.name=="maxOpenProject",
                 let id=message.body as? String,id.range(of:"^[a-z0-9][a-z0-9-]{0,63}$",options:.regularExpression) != nil else {return}
             DispatchQueue.main.async { self.onOpenProject(id) }
         }
@@ -266,6 +276,7 @@ struct ContentView:View {
                 Spacer();Button("Workspace"){show(.workspace)}.buttonStyle(.bordered)
                 Button("Browser"){show(.browser)}.buttonStyle(.bordered)
                 Button("Permissions"){show(.permissions)}.buttonStyle(.borderedProminent).tint(Color(red:0.70,green:0.38,blue:0.25))
+                Button {MaxOrbController.shared.minimizeCurrent()} label: {Image(systemName:"circle.inset.filled")}.buttonStyle(.bordered).help("Minimize to Max orb").accessibilityLabel("Minimize to Max orb")
             }.padding(10).background(Color(red:0.10,green:0.07,blue:0.06))
             ZStack {
                 MaxWebView(projectID:projectID,route:route,threadID:threadID,backRequest:workspaceBack,onOpenProject:{id in openWindow(value:id)})
@@ -273,7 +284,7 @@ struct ContentView:View {
                 if pane == .permissions {PermissionPane(m:m)}
                 if pane == .browser {MaxBrowserPane()}
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.frame(minWidth:710,maxWidth:.infinity,minHeight:560,maxHeight:.infinity).preferredColorScheme(.dark)
+        }.frame(minWidth:710,maxWidth:.infinity,minHeight:560,maxHeight:.infinity).background(MaxWindowRegistration()).preferredColorScheme(.dark)
          .onAppear{m.refresh();if !UserDefaults.standard.bool(forKey:"max.onboarded"){show(.permissions);UserDefaults.standard.set(true,forKey:"max.onboarded")};applyDeepLink()}
          .onReceive(NotificationCenter.default.publisher(for:MaxDeepLinkRouter.notice)){_ in applyDeepLink()}
          .onOpenURL{url in
